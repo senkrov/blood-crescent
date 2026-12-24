@@ -6,7 +6,7 @@ Control a cursed dark swordsman fighting through waves of rushing shadow infantr
 
 ## Architecture
 
-- **Zero-Dependency Runtime (`public/`)** — Vanilla HTML5 Canvas, CSS, procedural Web Audio SFX synthesizer, offscreen sprite extractor (`Euclidean dark chroma-keying + border flood-strip + EPX 2x pixel-art upscaler`), smart melee/parry target-assist, and multi-touch virtual twin-pad controls.
+- **Zero-Dependency Pixel Runtime (`public/`)** — Vanilla HTML5 Canvas, pixelated UI (`public/assets/pixel.ttf`), procedural Web Audio SFX synthesizer, lossless feet-anchored RGBA pixel sprite sheet (`public/assets/sprites.png`), 5 distinct enemy archetypes with strength-coded progressive attack telegraphs, whole-number streak scoring, smart melee/parry target-assist, and multi-touch virtual twin-pad controls.
 - **Cloudflare Workers + D1 Leaderboard (`worker.js`, `migrations/0001_init.sql`, `wrangler.jsonc`)** — Static game assets serve directly from the edge (`assets.run_worker_first: ["/api/*"]`), while `/api/leaderboard` reads and records validated run scores in Cloudflare D1 (`blood-crescent-db`).
 
 ## Controls

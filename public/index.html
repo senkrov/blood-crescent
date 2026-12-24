@@ -3,10 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#08060a" />
+  <meta name="theme-color" content="#09060d" />
   <meta name="color-scheme" content="dark" />
-  <meta name="description" content="Blood Crescent — 2D top-down dark fantasy combat arena." />
-  <title>Blood Crescent — Dark Fantasy Arena</title>
+  <meta name="description" content="Blood Crescent — 2D pixel-art dark fantasy combat arena." />
+  <title>Blood Crescent</title>
+  <link rel="preload" href="/assets/pixel.ttf" as="font" type="font/ttf" crossorigin />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
@@ -14,97 +15,104 @@
   <div id="app">
     <canvas id="game-canvas"></canvas>
 
-    <!-- Screen Vignette & Flash Overlays -->
+    <!-- Subtle Vignette & Damage Pulse -->
     <div id="vignette-overlay" class="overlay-fx"></div>
     <div id="flash-overlay" class="overlay-fx"></div>
 
-    <!-- Top HUD -->
+    <!-- Pixel-Art In-Game HUD -->
     <header id="hud" class="hidden">
       <div class="hud-left">
-        <div class="bar-group">
-          <div class="bar-label">
-            <span>VITALITY</span>
-            <span id="hp-text">100 / 100</span>
+        <div class="px-bar-row">
+          <div class="px-bar hp-track" aria-label="Vitality">
+            <div id="hp-trail" class="px-bar-fill hp-trail-fill"></div>
+            <div id="hp-fill" class="px-bar-fill hp-main-fill"></div>
+            <div class="px-bar-ticks"></div>
           </div>
-          <div class="bar-track hp-track">
-            <div id="hp-trail" class="bar-fill hp-trail-fill"></div>
-            <div id="hp-fill" class="bar-fill hp-main-fill"></div>
-          </div>
+          <span id="hp-num" class="px-bar-num">100</span>
         </div>
 
-        <div class="bar-group">
-          <div class="bar-label">
-            <span>BLOOD METER</span>
-            <span id="blood-ready-badge" class="badge-hidden">SWEEP READY</span>
-            <span id="blood-text">0%</span>
-          </div>
-          <div class="bar-track blood-track">
-            <div id="blood-fill" class="bar-fill blood-main-fill"></div>
-            <div class="blood-threshold-mark" title="50% Required for Blood Sweep"></div>
+        <div class="px-bar-row">
+          <div class="px-bar blood-track" aria-label="Blood">
+            <div id="blood-fill" class="px-bar-fill blood-main-fill"></div>
+            <div class="blood-half-tick"></div>
           </div>
         </div>
 
         <div class="stamina-row">
-          <span class="stamina-label">DASH</span>
-          <div id="dash-pips" class="dash-pips">
+          <div id="dash-pips" class="dash-pips" aria-label="Dash charges">
             <div class="dash-pip"><div class="dash-pip-fill"></div></div>
             <div class="dash-pip"><div class="dash-pip-fill"></div></div>
             <div class="dash-pip"><div class="dash-pip-fill"></div></div>
           </div>
-          <span id="empowered-badge" class="empowered-badge hidden">WAVE ARMED</span>
+          <span id="empowered-tag" class="empowered-tag hidden">WAVE</span>
         </div>
       </div>
 
       <div class="hud-center">
-        <div id="wave-pill" class="wave-pill">
-          <span id="wave-num">WAVE 1 / 5</span>
-          <span class="wave-sep">•</span>
-          <span id="wave-name">SHADOWS AT THE GATE</span>
+        <div id="wave-label" class="wave-label">WAVE 1/5</div>
+        <div id="wave-dots" class="wave-dots" aria-label="Wave progress">
+          <span class="wave-dot"></span>
+          <span class="wave-dot"></span>
+          <span class="wave-dot"></span>
+          <span class="wave-dot"></span>
+          <span class="wave-dot"></span>
         </div>
-        <div id="enemies-left" class="enemies-left">HOSTILES REMAINING: 0</div>
+        <div id="wave-meta" class="wave-meta"></div>
       </div>
 
       <div class="hud-right">
-        <div class="score-box">
-          <div class="score-label">BLOOD SCORE</div>
-          <div id="score-val" class="score-val">0</div>
+        <div class="score-cluster">
+          <span id="combo-pill" class="combo-pill">x2</span>
+          <span id="score-val" class="score-val">0</span>
         </div>
-        <div id="combo-box" class="combo-box">
-          <div id="combo-mult" class="combo-mult">0</div>
-          <div id="combo-sub" class="combo-sub">1.00x SCORE</div>
-          <div class="combo-timer-track">
-            <div id="combo-timer-fill" class="combo-timer-fill"></div>
-          </div>
-        </div>
-        <div class="hud-controls-mini">
-          <button id="btn-mute" class="icon-btn" type="button" title="Toggle Audio [M]">SFX: ON</button>
-          <button id="btn-pause" class="icon-btn" type="button" title="Pause [P / ESC]">PAUSE</button>
+
+        <div class="hud-icons">
+          <button id="btn-mute" class="px-icon-btn" type="button" aria-label="Toggle sound" title="Sound [M]">
+            <svg id="icon-sound-on" viewBox="0 0 16 16" width="16" height="16" shape-rendering="crispEdges" fill="currentColor">
+              <rect x="2" y="6" width="3" height="4" />
+              <rect x="5" y="4" width="2" height="8" />
+              <rect x="7" y="2" width="2" height="12" />
+              <rect x="11" y="5" width="1" height="6" />
+              <rect x="13" y="3" width="1" height="10" />
+            </svg>
+            <svg id="icon-sound-off" class="hidden" viewBox="0 0 16 16" width="16" height="16" shape-rendering="crispEdges" fill="currentColor">
+              <rect x="2" y="6" width="3" height="4" />
+              <rect x="5" y="4" width="2" height="8" />
+              <rect x="7" y="2" width="2" height="12" />
+              <rect x="11" y="5" width="2" height="2" fill="#ff4d6a" />
+              <rect x="13" y="7" width="2" height="2" fill="#ff4d6a" />
+              <rect x="11" y="9" width="2" height="2" fill="#ff4d6a" />
+            </svg>
+          </button>
+
+          <button id="btn-pause" class="px-icon-btn" type="button" aria-label="Pause" title="Pause [P / Esc]">
+            <svg viewBox="0 0 16 16" width="16" height="16" shape-rendering="crispEdges" fill="currentColor">
+              <rect x="4" y="3" width="3" height="10" />
+              <rect x="9" y="3" width="3" height="10" />
+            </svg>
+          </button>
         </div>
       </div>
     </header>
 
-    <!-- Center Wave Announcement & Parry Prompt -->
+    <!-- Pixel Wave Banner -->
     <div id="wave-banner" class="wave-banner hidden">
-      <div id="banner-sub" class="banner-sub">PREPARE YOUR BLADE</div>
-      <div id="banner-title" class="banner-title">WAVE I</div>
+      <div id="banner-sub" class="banner-sub">WAVE I</div>
+      <div id="banner-title" class="banner-title">SHADOWS AT THE GATE</div>
     </div>
 
-    <div id="parry-prompt" class="parry-prompt hidden">PERFECT PARRY!</div>
-
-    <!-- Boss Health Bar (Wave 5) -->
+    <!-- Pixel Boss Health Bar -->
     <div id="boss-hud" class="boss-hud hidden">
-      <div class="boss-header">
-        <span id="boss-name" class="boss-name">THE SKULL-REAPER, HERALD OF THE ECLIPSE</span>
-        <span id="boss-phase" class="boss-phase">PHASE I</span>
-      </div>
-      <div class="boss-bar-track">
-        <div id="boss-hp-trail" class="boss-bar-trail"></div>
-        <div id="boss-hp-fill" class="boss-bar-fill"></div>
+      <div id="boss-name" class="boss-name">THE SKULL-REAPER</div>
+      <div class="px-bar boss-bar-track">
+        <div id="boss-hp-trail" class="px-bar-fill boss-bar-trail"></div>
+        <div id="boss-hp-fill" class="px-bar-fill boss-bar-fill"></div>
+        <div class="px-bar-ticks"></div>
       </div>
     </div>
 
-    <!-- Mobile / Tablet Multi-Touch Controls -->
-    <div id="touch-controls" class="touch-controls hidden" aria-label="Touch combat controls">
+    <!-- Mobile / Tablet Pixel Multi-Touch Controls -->
+    <div id="touch-controls" class="touch-controls hidden" aria-label="Touch controls">
       <div id="touch-joy-zone" class="touch-joy-zone">
         <div id="touch-joy-base" class="touch-joy-base">
           <div id="touch-joy-knob" class="touch-joy-knob"></div>
@@ -112,196 +120,122 @@
       </div>
 
       <div class="touch-actions">
-        <button id="touch-sweep" class="touch-btn touch-sweep" type="button" aria-label="Blood Sweep Special">
+        <button id="touch-sweep" class="touch-btn touch-sweep" type="button" aria-label="Blood Sweep">
           <span id="touch-sweep-fill" class="touch-btn-fill"></span>
-          <span class="touch-btn-title">SWEEP</span>
-          <span id="touch-sweep-sub" class="touch-btn-sub">50%</span>
+          <span class="touch-lbl">SWEEP</span>
         </button>
 
-        <button id="touch-parry" class="touch-btn touch-parry" type="button" aria-label="Parry and Deflect">
-          <span class="touch-btn-title">PARRY</span>
-          <span class="touch-btn-sub">DEFLECT</span>
+        <button id="touch-parry" class="touch-btn touch-parry" type="button" aria-label="Parry">
+          <span class="touch-lbl">PARRY</span>
         </button>
 
-        <button id="touch-dash" class="touch-btn touch-dash" type="button" aria-label="Phantom Dash">
-          <span class="touch-btn-title">DASH</span>
-          <span id="touch-dash-sub" class="touch-btn-sub">3 PIPS</span>
+        <button id="touch-dash" class="touch-btn touch-dash" type="button" aria-label="Dash">
+          <span class="touch-lbl">DASH</span>
         </button>
 
-        <button id="touch-slash" class="touch-btn touch-slash" type="button" aria-label="Crimson Slash Combo">
-          <span id="touch-slash-title" class="touch-btn-title">SLASH</span>
-          <span id="touch-slash-sub" class="touch-btn-sub">COMBO</span>
+        <button id="touch-slash" class="touch-btn touch-slash" type="button" aria-label="Slash">
+          <span class="touch-lbl">SLASH</span>
         </button>
       </div>
     </div>
 
-    <!-- Bottom Quick Controls Bar (Desktop / Laptop) -->
-    <footer id="controls-strip" class="controls-strip hidden">
-      <span><kbd>WASD</kbd> Move</span>
-      <span><kbd>SPACE</kbd> Dash</span>
-      <span><kbd>J</kbd> / <kbd>ARROWS</kbd> / <kbd>LMB</kbd> Slash</span>
-      <span><kbd>K</kbd> / <kbd>RMB</kbd> Parry (+HP)</span>
-      <span><kbd>L</kbd> / <kbd>Q</kbd> / <kbd>SHIFT</kbd> Blood Sweep (+HP)</span>
-      <span><kbd>P</kbd> Pause</span>
-    </footer>
-
-    <!-- Title / Start Overlay -->
+    <!-- Title Screen -->
     <section id="title-screen" class="modal-screen">
-      <div class="modal-card title-card">
-        <div class="crest-eyebrow">CURSED SANCTUM ARENA</div>
+      <div class="px-panel title-card">
+        <div class="px-emblem" aria-hidden="true">
+          <canvas id="title-hero-canvas" width="96" height="64"></canvas>
+        </div>
+
         <h1 class="game-title">BLOOD CRESCENT</h1>
-        <p class="game-subtitle">
-          Wield a cursed crimson blade against relentless waves of dark infantry, lunging blood-knights,
-          cultist phantoms, and the Skull-Reaper. <strong>Perfect Parries</strong> and <strong>Blood Sweeps</strong>
-          siphon Vitality in battle. Play seamlessly with <strong>Laptop Keyboard</strong>,
-          <strong>Mouse &amp; Keyboard</strong>, or <strong>Mobile Touch</strong>.
-        </p>
-
-        <div class="sprite-preview-row">
-          <canvas id="preview-player" width="84" height="84"></canvas>
-          <canvas id="preview-slash" width="110" height="84"></canvas>
-          <canvas id="preview-boss" width="96" height="96"></canvas>
-        </div>
-
-        <div class="controls-grid">
-          <div class="ctrl-item">
-            <div class="ctrl-keys"><kbd>WASD</kbd> + <kbd>J</kbd><kbd>K</kbd><kbd>L</kbd></div>
-            <div class="ctrl-desc">
-              <strong>Laptop Keyboard (No Trackpad)</strong>
-              <span><kbd>J</kbd> or <kbd>↑↓←→</kbd> Slash • <kbd>K</kbd> Parry • <kbd>L</kbd>/<kbd>Q</kbd> Sweep • Smart Auto-Aim</span>
-            </div>
-          </div>
-          <div class="ctrl-item">
-            <div class="ctrl-keys"><kbd>LMB</kbd><kbd>RMB</kbd></div>
-            <div class="ctrl-desc">
-              <strong>Mouse &amp; Keyboard</strong>
-              <span>360° Cursor Aim • <kbd>LMB</kbd> 3-Hit Combo • <kbd>RMB</kbd> Parry &amp; Crimson Wave</span>
-            </div>
-          </div>
-          <div class="ctrl-item">
-            <div class="ctrl-keys"><kbd>SPACE</kbd></div>
-            <div class="ctrl-desc">
-              <strong>Phantom Dash</strong>
-              <span>i-Frames + Red After-Images (Attack during Dash for Dash-Thrust)</span>
-            </div>
-          </div>
-          <div class="ctrl-item">
-            <div class="ctrl-keys"><kbd>TOUCH</kbd></div>
-            <div class="ctrl-desc">
-              <strong>Mobile &amp; Tablet Twin-Pad</strong>
-              <span>Left Virtual Thumbstick + Right Slash / Parry / Dash / Sweep Pad</span>
-            </div>
-          </div>
-        </div>
+        <p class="game-subtitle">FIVE WAVES UNDER THE ECLIPSE</p>
 
         <div class="modal-actions">
-          <button id="btn-start" class="primary-btn" type="button" disabled>LOADING SPRITESHEET...</button>
-          <button id="btn-open-leaderboard" class="secondary-btn" type="button">HALL OF BLOOD</button>
+          <button id="btn-start" class="px-btn px-btn-primary" type="button" disabled>LOADING...</button>
+          <button id="btn-open-leaderboard" class="px-btn px-btn-secondary" type="button">HALL OF BLOOD</button>
+        </div>
+
+        <div class="controls-whisper">
+          WASD MOVE · SPACE DASH · CLICK/J SLASH · RMB/K PARRY · Q/L SWEEP
         </div>
       </div>
     </section>
 
-    <!-- Pause Overlay -->
+    <!-- Pause Screen -->
     <section id="pause-screen" class="modal-screen hidden">
-      <div class="modal-card compact-card">
-        <div class="crest-eyebrow">COMBAT SUSPENDED</div>
+      <div class="px-panel narrow-card">
         <h2 class="modal-heading">PAUSED</h2>
-        <p class="game-subtitle">Resume battle, inspect the Hall of Blood, restart from Wave 1, or return to the title sanctum.</p>
-        <div class="modal-actions">
-          <button id="btn-resume" class="primary-btn" type="button">RESUME COMBAT</button>
-          <button id="btn-pause-leaderboard" class="secondary-btn" type="button">HALL OF BLOOD</button>
-          <button id="btn-restart-pause" class="secondary-btn" type="button">RESTART RUN</button>
-          <button id="btn-pause-title" class="secondary-btn" type="button">TITLE SCREEN</button>
+        <div class="modal-stack">
+          <button id="btn-resume" class="px-btn px-btn-primary" type="button">RESUME</button>
+          <button id="btn-restart-pause" class="px-btn px-btn-secondary" type="button">RESTART</button>
+          <button id="btn-pause-leaderboard" class="px-btn px-btn-secondary" type="button">HALL OF BLOOD</button>
+          <button id="btn-pause-title" class="px-btn px-btn-ghost" type="button">TITLE SCREEN</button>
         </div>
       </div>
     </section>
 
-    <!-- Game Over / Victory Overlay -->
+    <!-- End Screen (Fallen / Victory) -->
     <section id="end-screen" class="modal-screen hidden">
-      <div class="modal-card compact-card">
-        <div id="end-eyebrow" class="crest-eyebrow">THE CURSE CLAIMS ANOTHER</div>
-        <h2 id="end-heading" class="modal-heading">YOU FELL IN BATTLE</h2>
-        <p id="end-detail" class="game-subtitle">Slain in Wave 1.</p>
+      <div class="px-panel end-card">
+        <h2 id="end-heading" class="modal-heading">FALLEN</h2>
+        <p id="end-detail" class="end-detail">WAVE 1 · SHADOWS AT THE GATE</p>
 
-        <div class="stats-grid">
-          <div class="stat-cell">
-            <span class="stat-label">FINAL SCORE</span>
-            <span id="stat-score" class="stat-val">0</span>
+        <div class="hero-score-block">
+          <span class="hero-score-label">SCORE</span>
+          <span id="stat-score" class="hero-score-val">0</span>
+        </div>
+
+        <div class="summary-row">
+          <div class="summary-item">
+            <span id="stat-wave" class="summary-val">1/5</span>
+            <span class="summary-label">WAVE</span>
           </div>
-          <div class="stat-cell">
-            <span class="stat-label">WAVE REACHED</span>
-            <span id="stat-wave" class="stat-val">1 / 5</span>
+          <div class="summary-item">
+            <span id="stat-kills" class="summary-val">0</span>
+            <span class="summary-label">SLAIN</span>
           </div>
-          <div class="stat-cell">
-            <span class="stat-label">MAX COMBO</span>
-            <span id="stat-combo" class="stat-val">x1</span>
+          <div class="summary-item">
+            <span id="stat-parries" class="summary-val">0</span>
+            <span class="summary-label">PARRY</span>
           </div>
-          <div class="stat-cell">
-            <span class="stat-label">PERFECT PARRIES</span>
-            <span id="stat-parries" class="stat-val">0</span>
-          </div>
-          <div class="stat-cell">
-            <span class="stat-label">HOSTILES SLAIN</span>
-            <span id="stat-kills" class="stat-val">0</span>
-          </div>
-          <div class="stat-cell">
-            <span class="stat-label">LOCAL BEST</span>
-            <span id="stat-best" class="stat-val">0</span>
+          <div class="summary-item">
+            <span id="stat-combo" class="summary-val">x1</span>
+            <span class="summary-label">MULT</span>
           </div>
         </div>
 
-        <!-- Cloudflare D1 Leaderboard Submission Box -->
         <div id="submit-score-box" class="submit-score-box">
           <form id="submit-score-form" class="submit-score-form">
             <input
               id="player-name-input"
-              class="name-input"
+              class="px-input"
               type="text"
-              maxlength="16"
-              placeholder="ENTER CALLSIGN"
+              maxlength="14"
+              placeholder="ENTER NAME"
               autocomplete="off"
               spellcheck="false"
             />
-            <button id="btn-submit-score" class="primary-btn submit-btn" type="submit">INSCRIBE SCORE</button>
+            <button id="btn-submit-score" class="px-btn px-btn-primary px-save-btn" type="submit">SAVE</button>
           </form>
-          <div id="submit-status" class="submit-status">Inscribe your run in the global Hall of Blood.</div>
+          <div id="submit-status" class="submit-status hidden"></div>
         </div>
 
         <div class="modal-actions">
-          <button id="btn-retry" class="primary-btn" type="button">FIGHT AGAIN [R]</button>
-          <button id="btn-end-leaderboard" class="secondary-btn" type="button">HALL OF BLOOD</button>
-          <button id="btn-endless" class="secondary-btn hidden" type="button">ENDLESS ECLIPSE</button>
+          <button id="btn-retry" class="px-btn px-btn-primary" type="button">PLAY AGAIN</button>
+          <button id="btn-endless" class="px-btn px-btn-secondary hidden" type="button">ENDLESS</button>
+          <button id="btn-end-leaderboard" class="px-btn px-btn-secondary" type="button">HALL OF BLOOD</button>
         </div>
       </div>
     </section>
 
-    <!-- Hall of Blood (Cloudflare D1 Global Leaderboard Modal) -->
+    <!-- Hall of Blood (Pixel Leaderboard Modal) -->
     <section id="leaderboard-screen" class="modal-screen hidden">
-      <div class="modal-card leaderboard-card">
-        <div class="crest-eyebrow">SANCTUM CHRONICLES</div>
+      <div class="px-panel leaderboard-card">
         <h2 class="modal-heading">HALL OF BLOOD</h2>
-        <p id="lb-status" class="lb-status">Loading global rankings...</p>
 
-        <div class="lb-table-wrap">
-          <table class="lb-table">
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>SWORDSMAN</th>
-                <th>SCORE</th>
-                <th>WAVE</th>
-                <th>COMBO</th>
-                <th>PARRIES</th>
-                <th>MODE</th>
-              </tr>
-            </thead>
-            <tbody id="lb-tbody"></tbody>
-          </table>
-        </div>
+        <div id="lb-list" class="lb-list" role="list"></div>
 
         <div class="modal-actions">
-          <button id="btn-refresh-lb" class="secondary-btn" type="button">REFRESH</button>
-          <button id="btn-close-lb" class="primary-btn" type="button">BACK</button>
+          <button id="btn-close-lb" class="px-btn px-btn-secondary" type="button">BACK</button>
         </div>
       </div>
     </section>

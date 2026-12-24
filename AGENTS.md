@@ -4,9 +4,9 @@
 
 ## Layout
 
-- `public/index.html`, `public/styles.css`, `public/favicon.svg`, `public/_headers` — gothic arena shell, responsive desktop/mobile HUD, multi-touch virtual joystick & combat pad, Hall of Blood leaderboard modal, and security headers.
-- `public/game.js` — runtime sprite atlas slicer (Euclidean dark-background chroma-keying, border flood-strip, and EPX 2x pixel-art upscaling), procedural Web Audio synthesizer, hybrid 3-mode input engine (**Laptop Keyboard-Only**, **Mouse & Keyboard**, and **Mobile Multi-Touch**), smart melee/parry target-assist, 5-wave spawner, Wave 5 Boss (**The Skull-Reaper**), and D1 leaderboard client.
-- `public/assets/spritesheet.jpg` — composite dark fantasy combat sprite sheet sliced at startup onto offscreen canvases.
+- `public/index.html`, `public/styles.css`, `public/favicon.svg`, `public/_headers` — pixelated dark-fantasy arena shell, stepped pixel HUD & modals, multi-touch virtual joystick & combat pad, Hall of Blood leaderboard modal, and security headers.
+- `public/game.js` — integer-locked pixel sprite renderer, procedural Web Audio synthesizer, hybrid 3-mode input engine (**Laptop Keyboard-Only**, **Mouse & Keyboard**, and **Mobile Multi-Touch**), smart melee/parry target-assist, 5 unique enemy archetypes, strength-coded progressive attack telegraphs, whole-number streak scoring, Wave 5 Boss (**The Skull-Reaper**), and D1 leaderboard client.
+- `public/assets/sprites.png`, `public/assets/pixel.ttf`, `public/assets/spritesheet.jpg` — lossless feet-anchored RGBA pixel sprite sheet, local bitmap TrueType pixel font, and reference sprite sheet.
 - `worker.js`, `migrations/0001_init.sql`, `wrangler.jsonc` — Cloudflare Worker handling `/api/leaderboard` (`GET` top rankings, validated/rate-limited `POST` score inscription + global rank lookup) against D1 (`DB` -> `blood-crescent-db`), while static assets bypass the Worker at the edge (`assets.run_worker_first: ["/api/*"]`).
 - `.github/workflows/deploy.yml` — SHA-256 GitHub Actions workflow deploying via `cloudflare/wrangler-action@v4` on push to `master`.
 
