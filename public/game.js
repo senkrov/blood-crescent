@@ -1,6 +1,7 @@
 /* ============================================================================
  * BLOOD CRESCENT — 2D Dark Fantasy Top-Down Combat Arena
  * Zero-dependency vanilla HTML5 Canvas + Web Audio + Sprite Slicer/Chroma-Keyer
+ * Supports: Laptop Keyboard-Only, Mouse & Keyboard, Mobile Multi-Touch + D1 Leaderboard
  * ============================================================================ */
 (() => {
   'use strict';
@@ -17,10 +18,10 @@
       [665, 38, 12, 16], [677, 38, 13, 16], [693, 38, 12, 16]
     ],
     player_slash1: [
-      [705, 38, 11, 16], [715, 37, 10, 17], [724, 37, 10, 17], [734, 38, 13, 16]
+      [705, 38, 11, 16], [734, 38, 13, 16], [747, 38, 13, 16], [760, 38, 13, 16]
     ],
     player_slash2: [
-      [802, 20, 14, 17], [816, 20, 16, 17], [833, 20, 14, 17]
+      [802, 20, 14, 17], [828, 20, 12, 17], [840, 20, 13, 17]
     ],
     player_slash3: [
       [774, 38, 13, 16], [788, 38, 13, 16], [801, 38, 14, 16], [815, 38, 13, 16]
@@ -77,12 +78,46 @@
     ],
     boss_smash: [
       [764, 530, 34, 46], [629, 577, 37, 50], [667, 577, 35, 50],
-      [704, 577, 41, 46], [748, 577, 25, 46], [776, 577, 26, 50]
+      [704, 577, 35, 46], [748, 577, 25, 46], [773, 577, 27, 50]
     ]
   };
 
   // --------------------------------------------------------------------------
-  // 2. CANVAS SPRITE EXTRACTOR & EUCLIDEAN DARK CHROMA-KEYER
+  // 2. MATH & GEOMETRY HELPERS
+  // --------------------------------------------------------------------------
+  const TAU = Math.PI * 2;
+  const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const rand = (a, b) => a + Math.random() * (b - a);
+  const normAngle = (a) => {
+    while (a > Math.PI) a -= TAU;
+    while (a < -Math.PI) a += TAU;
+    return a;
+  };
+
+  function safeGetStorage(key, fallback = '') {
+    try {
+      const val = window.localStorage ? window.localStorage.getItem(key) : null;
+      return val !== null ? val : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  function safeSetStorage(key, val) {
+    try {
+      if (window.localStorage) window.localStorage.setItem(key, String(val));
+    } catch {
+      // Ignore storage quota / private mode errors
+    }
+  }
+
+  function getComboMultiplier(combo) {
+    return Math.min(5.0, 1 + Math.floor(combo / 4) * 0.25);
+  }
+
+  // --------------------------------------------------------------------------
+  // 3. CANVAS SPRITE EXTRACTOR, DARK CHROMA-KEYER & EPX 2X PIXEL UPSCALER
   // --------------------------------------------------------------------------
   class SpriteAtlas {
     constructor() {
@@ -132,7 +167,6 @@
       const alphas = new Uint8Array(w * h);
       const isSmallChar = !isVfx && w <= 18;
 
-      // Estimate local background from perimeter pixels (handles JPEG halo variation in dense rows)
       let bgR = 33, bgG = 32, bgB = 31;
       if (isSmallChar) {
         const rs = [], gs = [], bs = [];
@@ -175,14 +209,12 @@
             g = Math.min(255, Math.round(g * 1.04));
             b = Math.min(255, Math.round(b * 1.04));
           } else if (isSmallChar) {
-            // Dense small characters: suppress noisy JPEG background & eliminate rectangular box corners
             const lum = (r + g + b) / 3;
             const eff = dist + redness * 0.85 + Math.max(0, lum - 58) * 0.45;
             if (eff < 24) a = 0;
             else if (eff < 36) a = Math.round((255 * (eff - 24)) / 12);
             else a = 255;
 
-            // Elliptical humanoid silhouette falloff removes rectangular corner artifacts completely
             const nx = (px + 0.5 - w * 0.5) / (w * 0.5);
             const ny = (py + 0.5 - h * 0.5) / (h * 0.52);
             const rad = Math.hypot(nx, ny);
@@ -195,7 +227,6 @@
             g = Math.max(0, Math.min(255, Math.round((g - 26) * 1.18 + 18)));
             b = Math.max(0, Math.min(255, Math.round((b - 26) * 1.18 + 20)));
           } else {
-            // Large Skull-Reaper Boss frames
             const eff = dist + redness * 0.68;
             if (eff < 15.5) a = 0;
             else if (eff < 24) a = Math.round((255 * (eff - 15.5)) / 8.5);
@@ -214,7 +245,6 @@
         }
       }
 
-      // Flood-strip dull background remnants connected to the outer border on small dense sprites
       if (isSmallChar) {
         const visited = new Uint8Array(w * h);
         const queue = [];
@@ -252,7 +282,6 @@
         }
       }
 
-      // Remove isolated 1-2px JPEG edge noise specks
       for (let py = 0; py < h; py++) {
         for (let px = 0; px < w; px++) {
           const p = py * w + px;
@@ -280,7 +309,6 @@
       raw.height = h;
       raw.getContext('2d').putImageData(imgData, 0, 0);
 
-      // Apply EPX / Scale2x pixel-art upscaling + crisp 1px dark gothic outline on characters
       if (!isVfx) {
         return this.upscaleEPXWithOutline(imgData, w, h, isSmallChar);
       }
@@ -340,7 +368,6 @@
         }
       }
 
-      // Add crisp 1px dark obsidian silhouette rim so small characters pop sharply against tiles
       if (addOutline) {
         const copy = new Uint8ClampedArray(dst);
         for (let y = 1; y < oh - 1; y++) {
@@ -381,7 +408,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 3. PROCEDURAL WEB AUDIO DARK FANTASY SYNTHESIZER
+  // 4. PROCEDURAL WEB AUDIO DARK FANTASY SYNTHESIZER
   // --------------------------------------------------------------------------
   class SoundEngine {
     constructor() {
@@ -417,7 +444,6 @@
       if (!ctx) return;
       const now = ctx.currentTime;
 
-      // Airy blade whoosh
       const src = ctx.createBufferSource();
       src.buffer = this.noiseBuffer(stage === 3 ? 0.26 : 0.16);
       const filt = ctx.createBiquadFilter();
@@ -434,7 +460,6 @@
       src.connect(filt).connect(gain).connect(ctx.destination);
       src.start(now);
 
-      // Metallic edge ring
       const osc = ctx.createOscillator();
       osc.type = 'triangle';
       osc.frequency.setValueAtTime(stage === 3 ? 320 : 480 + stage * 70, now);
@@ -471,7 +496,6 @@
       if (!ctx) return;
       const now = ctx.currentTime;
 
-      // Sekiro-inspired resonant metallic bell clang
       const freqs = [1180, 1765, 2640, 3520];
       freqs.forEach((f, i) => {
         const osc = ctx.createOscillator();
@@ -594,20 +618,27 @@
       osc.start(now);
       osc.stop(now + 0.21);
     }
-  }
 
-  // --------------------------------------------------------------------------
-  // 4. MATH & GEOMETRY HELPERS
-  // --------------------------------------------------------------------------
-  const TAU = Math.PI * 2;
-  const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
-  const lerp = (a, b, t) => a + (b - a) * t;
-  const rand = (a, b) => a + Math.random() * (b - a);
-  const normAngle = (a) => {
-    while (a > Math.PI) a -= TAU;
-    while (a < -Math.PI) a += TAU;
-    return a;
-  };
+    waveClear(victory = false) {
+      const ctx = this.ensure();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const notes = victory ? [293.66, 369.99, 440, 587.33] : [293.66, 440, 587.33];
+      notes.forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        osc.type = 'triangle';
+        const t0 = now + i * 0.065;
+        osc.frequency.setValueAtTime(freq, t0);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, t0);
+        g.gain.linearRampToValueAtTime(0.11 / (1 + i * 0.22), t0 + 0.03);
+        g.gain.exponentialRampToValueAtTime(0.0008, t0 + (victory ? 0.85 : 0.52));
+        osc.connect(g).connect(ctx.destination);
+        osc.start(t0);
+        osc.stop(t0 + (victory ? 0.88 : 0.55));
+      });
+    }
+  }
 
   // --------------------------------------------------------------------------
   // 5. ARENA & WAVE DEFINITIONS
@@ -671,6 +702,19 @@
   const ui = {
     hud: document.getElementById('hud'),
     controlsStrip: document.getElementById('controls-strip'),
+    touchControls: document.getElementById('touch-controls'),
+    touchJoyZone: document.getElementById('touch-joy-zone'),
+    touchJoyBase: document.getElementById('touch-joy-base'),
+    touchJoyKnob: document.getElementById('touch-joy-knob'),
+    touchSlash: document.getElementById('touch-slash'),
+    touchSlashTitle: document.getElementById('touch-slash-title'),
+    touchSlashSub: document.getElementById('touch-slash-sub'),
+    touchParry: document.getElementById('touch-parry'),
+    touchDash: document.getElementById('touch-dash'),
+    touchDashSub: document.getElementById('touch-dash-sub'),
+    touchSweep: document.getElementById('touch-sweep'),
+    touchSweepFill: document.getElementById('touch-sweep-fill'),
+    touchSweepSub: document.getElementById('touch-sweep-sub'),
     vignette: document.getElementById('vignette-overlay'),
     flash: document.getElementById('flash-overlay'),
     hpText: document.getElementById('hp-text'),
@@ -687,6 +731,7 @@
     scoreVal: document.getElementById('score-val'),
     comboBox: document.getElementById('combo-box'),
     comboMult: document.getElementById('combo-mult'),
+    comboSub: document.getElementById('combo-sub'),
     comboTimerFill: document.getElementById('combo-timer-fill'),
     waveBanner: document.getElementById('wave-banner'),
     bannerSub: document.getElementById('banner-sub'),
@@ -700,6 +745,7 @@
     titleScreen: document.getElementById('title-screen'),
     pauseScreen: document.getElementById('pause-screen'),
     endScreen: document.getElementById('end-screen'),
+    leaderboardScreen: document.getElementById('leaderboard-screen'),
     endEyebrow: document.getElementById('end-eyebrow'),
     endHeading: document.getElementById('end-heading'),
     endDetail: document.getElementById('end-detail'),
@@ -709,9 +755,22 @@
     statParries: document.getElementById('stat-parries'),
     statKills: document.getElementById('stat-kills'),
     statBest: document.getElementById('stat-best'),
+    submitScoreBox: document.getElementById('submit-score-box'),
+    submitScoreForm: document.getElementById('submit-score-form'),
+    playerNameInput: document.getElementById('player-name-input'),
+    btnSubmitScore: document.getElementById('btn-submit-score'),
+    submitStatus: document.getElementById('submit-status'),
+    lbStatus: document.getElementById('lb-status'),
+    lbTbody: document.getElementById('lb-tbody'),
     btnStart: document.getElementById('btn-start'),
+    btnOpenLeaderboard: document.getElementById('btn-open-leaderboard'),
+    btnPauseLeaderboard: document.getElementById('btn-pause-leaderboard'),
+    btnEndLeaderboard: document.getElementById('btn-end-leaderboard'),
+    btnRefreshLb: document.getElementById('btn-refresh-lb'),
+    btnCloseLb: document.getElementById('btn-close-lb'),
     btnResume: document.getElementById('btn-resume'),
     btnRestartPause: document.getElementById('btn-restart-pause'),
+    btnPauseTitle: document.getElementById('btn-pause-title'),
     btnRetry: document.getElementById('btn-retry'),
     btnEndless: document.getElementById('btn-endless'),
     btnMute: document.getElementById('btn-mute'),
@@ -721,7 +780,6 @@
   const atlas = new SpriteAtlas();
   const sfx = new SoundEngine();
 
-  // Persistent floor layer (gothic tiles + persistent blood splatters)
   const floorCanvas = document.createElement('canvas');
   floorCanvas.width = ARENA.w;
   floorCanvas.height = ARENA.h;
@@ -732,21 +790,17 @@
     f.fillStyle = '#110d14';
     f.fillRect(0, 0, ARENA.w, ARENA.h);
 
-    // Carved stone grid tiles with subtle variation
     const tile = 64;
     for (let y = 0; y < ARENA.h; y += tile) {
       for (let x = 0; x < ARENA.w; x += tile) {
         const shade = ((x * 13 + y * 7) % 11) - 5;
         f.fillStyle = `rgb(${19 + shade}, ${15 + Math.floor(shade * 0.7)}, ${22 + shade})`;
         f.fillRect(x + 1, y + 1, tile - 2, tile - 2);
-
-        // Subtle stone bevel & cracks
         f.strokeStyle = 'rgba(255, 220, 230, 0.025)';
         f.strokeRect(x + 2, y + 2, tile - 4, tile - 4);
       }
     }
 
-    // Center Cursed Blood Crescent Sanctum Sigil
     const cx = ARENA.w / 2;
     const cy = ARENA.h / 2;
     f.save();
@@ -763,7 +817,6 @@
     f.arc(0, 0, 178, 0, TAU);
     f.stroke();
 
-    // Inner crescent & ritual spokes
     for (let i = 0; i < 8; i++) {
       const a = (i * TAU) / 8;
       f.beginPath();
@@ -772,7 +825,6 @@
       f.stroke();
     }
 
-    // Carved crimson crescent emblem in center
     f.fillStyle = 'rgba(165, 20, 38, 0.14)';
     f.beginPath();
     f.arc(0, 0, 82, 0, TAU);
@@ -783,7 +835,6 @@
     f.fill();
     f.restore();
 
-    // Perimeter Sanctum Walls
     const pad = ARENA.wallPad;
     f.strokeStyle = 'rgba(210, 42, 60, 0.35)';
     f.lineWidth = 4;
@@ -802,7 +853,6 @@
     f.translate(x, y);
     f.rotate(angle);
 
-    // Optional extracted blood surge stamp for heavy kills
     if (amount >= 1.4 && atlas.loaded && Math.random() < 0.65) {
       const spr = atlas.frames.vfx_blood[Math.random() < 0.5 ? 0 : 1];
       f.globalAlpha = 0.38;
@@ -827,15 +877,39 @@
   }
 
   // --------------------------------------------------------------------------
-  // 7. GAME STATE & ENTITIES
+  // 7. INPUT & GAME STATE (MOUSE, LAPTOP KEYBOARD, MOBILE MULTI-TOUCH)
   // --------------------------------------------------------------------------
+  const prefersTouch =
+    window.location.hash.includes('touch') ||
+    (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
+    (navigator.maxTouchPoints > 0 && window.innerWidth <= 1024);
+
   const input = {
+    mode: prefersTouch ? 'touch' : 'mouse', // 'mouse' | 'keyboard' | 'touch'
     keys: Object.create(null),
     mouseX: window.innerWidth * 0.6,
     mouseY: window.innerHeight * 0.5,
     worldMouseX: ARENA.w * 0.6,
     worldMouseY: ARENA.h * 0.5,
+    moveAimAngle: 0,
+    arrowAimActive: false,
+    arrowAimAngle: 0,
+    slashHeld: false,
+    // Touch virtual joystick
+    joyId: null,
+    joyOriginX: 0,
+    joyOriginY: 0,
+    joyDX: 0,
+    joyDY: 0,
+    joyMag: 0,
+    // Touch slash button hold & drag-aim
+    slashTouchId: null,
+    slashOriginX: 0,
+    slashOriginY: 0,
+    slashDragAngle: null,
+    // Action buffers
     lmbQueued: 0,
+    freshSlashQueued: 0,
     rmbQueued: 0,
     dashQueued: 0,
     specialQueued: 0
@@ -844,6 +918,11 @@
   const state = {
     mode: 'title', // 'title' | 'playing' | 'paused' | 'gameover' | 'victory'
     endless: false,
+    debugRun: false,
+    lastRunVictory: false,
+    submittedRun: false,
+    lastSubmittedId: 0,
+    viewScale: 1,
     time: 0,
     hitstop: 0,
     shake: 0,
@@ -857,8 +936,9 @@
     pendingGroups: [],
     waveClock: 0,
     waveClearDelay: 0,
+    waveClearedAwarded: false,
     score: 0,
-    bestScore: Number(localStorage.getItem('blood_crescent_best') || 0),
+    bestScore: Number(safeGetStorage('blood_crescent_best', '0') || 0),
     combo: 0,
     maxCombo: 1,
     comboTimer: 0,
@@ -870,7 +950,7 @@
     shockwaves: [],
     afterImages: [],
     particles: [],
-     embers: [],
+    embers: [],
     floatingTexts: [],
     lockedTarget: null,
     parryAlertActive: false
@@ -898,19 +978,40 @@
     iframes: 0,
     hurtFlash: 0,
     empowered: false,
-    // Attack combo machine
-    attackState: 'none', // 'none' | 'windup' | 'active' | 'recover' | 'blood_sweep'
-    comboStage: 0,       // 1, 2, 3, or 4 (dash-thrust)
+    attackState: 'none',
+    comboStage: 0,
     comboResetTimer: 0,
     stateTimer: 0,
     attackAngle: 0,
     hitSet: new Set(),
-    // Parry machine
-    parryTimer: 0,       // active parry window (>0 means parrying!)
+    parryTimer: 0,
+    parryActiveElapsed: 0,
+    parryDeflectGrace: 0,
     parryCooldown: 0,
     animTime: 0,
     afterImageTick: 0
   };
+
+  function setInputMode(newMode) {
+    if (input.mode === newMode) return;
+    input.mode = newMode;
+    syncControlOverlays();
+  }
+
+  function syncControlOverlays() {
+    const isPlaying = state.mode === 'playing';
+    const showTouch = input.mode === 'touch' && isPlaying;
+    ui.touchControls.classList.toggle('hidden', !showTouch);
+    document.body.classList.toggle('touch-active', input.mode === 'touch');
+    canvas.classList.toggle('combat-cursor', isPlaying && input.mode === 'mouse');
+  }
+
+  function computeViewScale() {
+    const minDim = Math.min(canvas.width, canvas.height);
+    if (minDim < 460) return 0.76;
+    if (minDim < 620 || canvas.width < 840) return 0.85;
+    return 1.0;
+  }
 
   function initAmbientEmbers() {
     state.embers = [];
@@ -928,9 +1029,125 @@
   }
 
   // --------------------------------------------------------------------------
-  // 8. RESET, WAVE SPAWNING & ENEMY CONSTRUCTORS
+  // 8. SMART AUTO-AIM FOR LAPTOP KEYBOARD & MOBILE TOUCH
   // --------------------------------------------------------------------------
-  function startNewRun(endlessContinue = false) {
+  function getMovementVector() {
+    // Combine WASD + Touch Virtual Joystick
+    let mx = (input.keys.KeyD ? 1 : 0) - (input.keys.KeyA ? 1 : 0);
+    let my = (input.keys.KeyS ? 1 : 0) - (input.keys.KeyW ? 1 : 0);
+
+    if (input.joyMag > 0.08) {
+      mx += input.joyDX;
+      my += input.joyDY;
+    }
+
+    const len = Math.hypot(mx, my);
+    if (len > 1) {
+      mx /= len;
+      my /= len;
+    }
+    return { mx, my, mag: Math.min(1, len) };
+  }
+
+  function getArrowAimVector() {
+    const ax = (input.keys.ArrowRight ? 1 : 0) - (input.keys.ArrowLeft ? 1 : 0);
+    const ay = (input.keys.ArrowDown ? 1 : 0) - (input.keys.ArrowUp ? 1 : 0);
+    if (ax === 0 && ay === 0) return null;
+    return Math.atan2(ay, ax);
+  }
+
+  function findAssistedTarget(preferAngle, maxRange, coneHalfAngle, prioritizeParry = false) {
+    let bestEnemy = null;
+    let bestScore = Infinity;
+
+    for (const e of state.enemies) {
+      if (e.dead || (e.isBoss && e.z > 32)) continue;
+      const dx = e.x - player.x;
+      const dy = e.y - player.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist > maxRange + e.radius) continue;
+
+      const ang = Math.atan2(dy, dx);
+      const angDiff = Math.abs(normAngle(ang - preferAngle));
+
+      // Always allow 360° self-defense lock at very close melee range (<105px)
+      if (dist > 105 + e.radius && angDiff > coneHalfAngle) continue;
+
+      let score = dist + angDiff * 75;
+      if (prioritizeParry && e.parryable) score -= 220;
+      if (e.isBoss) score -= 25;
+
+      if (score < bestScore) {
+        bestScore = score;
+        bestEnemy = e;
+      }
+    }
+    return bestEnemy;
+  }
+
+  function updateAiming() {
+    const { mx, my, mag } = getMovementVector();
+    if (mag > 0.15) {
+      input.moveAimAngle = Math.atan2(my, mx);
+    }
+
+    const arrowAng = getArrowAimVector();
+    if (arrowAng !== null) {
+      input.arrowAimActive = true;
+      input.arrowAimAngle = arrowAng;
+    } else {
+      input.arrowAimActive = false;
+    }
+
+    if (input.mode === 'mouse') {
+      const inv = 1 / state.viewScale;
+      input.worldMouseX = state.camX + (input.mouseX - canvas.width * 0.5) * inv;
+      input.worldMouseY = state.camY + (input.mouseY - canvas.height * 0.5) * inv;
+      player.aimAngle = Math.atan2(input.worldMouseY - player.y, input.worldMouseX - player.x);
+
+      state.lockedTarget = null;
+      let bestD = 115;
+      for (const e of state.enemies) {
+        if (e.dead) continue;
+        const d = Math.hypot(e.x - input.worldMouseX, e.y - input.worldMouseY);
+        if (d < bestD) {
+          bestD = d;
+          state.lockedTarget = e;
+        }
+      }
+    } else {
+      // Laptop Keyboard-Only or Mobile Touch Aiming!
+      let baseAngle = input.moveAimAngle;
+      let cone = 1.95; // ~112 deg cone around movement heading
+
+      if (input.mode === 'touch' && input.slashDragAngle !== null) {
+        baseAngle = input.slashDragAngle;
+        cone = 0.5;
+      } else if (input.arrowAimActive) {
+        baseAngle = input.arrowAimAngle;
+        cone = 0.45; // Subtle soft-magnetism along explicit 8-way arrow ray
+      }
+
+      const assistRange = player.empowered ? 460 : 245;
+      const target = findAssistedTarget(baseAngle, assistRange, cone, false);
+      state.lockedTarget = target;
+
+      if (target) {
+        player.aimAngle = Math.atan2(target.y - player.y, target.x - player.x);
+      } else {
+        player.aimAngle = baseAngle;
+      }
+    }
+
+    if (player.attackState === 'none' && player.dashTimer <= 0) {
+      player.facing = Math.cos(player.aimAngle) >= 0 ? 1 : -1;
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // 9. RESET, WAVE SPAWNING & ENEMY CONSTRUCTORS
+  // --------------------------------------------------------------------------
+  function startNewRun(endlessContinue = false, isDebug = false) {
     sfx.ensure();
     if (!endlessContinue) {
       paintBaseArenaFloor();
@@ -945,6 +1162,8 @@
       player.empowered = false;
       state.waveIndex = 0;
       state.endless = false;
+      state.debugRun = isDebug;
+      state.submittedRun = false;
       state.score = 0;
       state.combo = 0;
       state.maxCombo = 1;
@@ -966,7 +1185,14 @@
     player.attackState = 'none';
     player.comboStage = 0;
     player.parryTimer = 0;
+    player.parryActiveElapsed = 0;
+    player.parryDeflectGrace = 0;
     player.parryCooldown = 0;
+    input.lmbQueued = 0;
+    input.freshSlashQueued = 0;
+    input.rmbQueued = 0;
+    input.dashQueued = 0;
+    input.specialQueued = 0;
 
     state.enemies = [];
     state.projectiles = [];
@@ -981,12 +1207,13 @@
     state.camY = player.y;
 
     state.mode = 'playing';
-    canvas.classList.add('combat-cursor');
     ui.titleScreen.classList.add('hidden');
     ui.pauseScreen.classList.add('hidden');
     ui.endScreen.classList.add('hidden');
+    ui.leaderboardScreen.classList.add('hidden');
     ui.hud.classList.remove('hidden');
     ui.controlsStrip.classList.remove('hidden');
+    syncControlOverlays();
 
     beginWave(state.waveIndex);
     updateHud();
@@ -995,6 +1222,7 @@
   function beginWave(index) {
     state.waveClock = 0;
     state.waveClearDelay = 0;
+    state.waveClearedAwarded = false;
     state.pendingGroups = [];
 
     let def;
@@ -1034,24 +1262,39 @@
   function pickPerimeterSpawn(preferBossTop = false) {
     const pad = ARENA.wallPad + 48;
     if (preferBossTop) {
-      return { x: ARENA.w / 2, y: pad + 75 };
+      const topSpot = { x: ARENA.w / 2, y: pad + 78 };
+      const botSpot = { x: ARENA.w / 2, y: ARENA.h - pad - 78 };
+      const dTop = Math.hypot(topSpot.x - player.x, topSpot.y - player.y);
+      const dBot = Math.hypot(botSpot.x - player.x, botSpot.y - player.y);
+      return dTop >= dBot ? topSpot : botSpot;
     }
-    for (let tries = 0; tries < 12; tries++) {
+    for (let tries = 0; tries < 14; tries++) {
       const side = Math.floor(Math.random() * 4);
       let x, y;
       if (side === 0) { x = rand(pad, ARENA.w - pad); y = pad; }
       else if (side === 1) { x = ARENA.w - pad; y = rand(pad, ARENA.h - pad); }
       else if (side === 2) { x = rand(pad, ARENA.w - pad); y = ARENA.h - pad; }
       else { x = pad; y = rand(pad, ARENA.h - pad); }
-      if (Math.hypot(x - player.x, y - player.y) > 260) {
+      if (Math.hypot(x - player.x, y - player.y) > 270) {
         return { x, y };
       }
     }
     return { x: pad + 40, y: pad + 40 };
   }
 
+  function getRemainingHostilesCount() {
+    let pending = 0;
+    for (const g of state.pendingGroups) {
+      if (!g.spawned) {
+        pending += (g.boss || 0) + (g.shadow || 0) + (g.knight || 0) + (g.caster || 0);
+      }
+    }
+    return state.enemies.length + pending;
+  }
+
   function spawnEnemy(type, pos) {
-    const scaleMult = state.endless ? 1 + (state.waveIndex - 4) * 0.14 : 1;
+    const scaleMult = state.endless ? 1 + (state.waveIndex - 4) * 0.15 : 1;
+    const spawnDur = type === 'boss' ? 0.62 : 0.45;
     if (type === 'shadow') {
       state.enemies.push({
         type: 'shadow',
@@ -1061,13 +1304,15 @@
         vx: 0,
         vy: 0,
         radius: 16,
-        hp: Math.round(42 * scaleMult),
-        maxHp: Math.round(42 * scaleMult),
-        speed: rand(168, 196),
+        hp: Math.round(46 * scaleMult),
+        maxHp: Math.round(46 * scaleMult),
+        speed: rand(176, 206),
         facing: 1,
-        aiState: 'chase', // 'chase' | 'windup' | 'strike' | 'recover' | 'stagger'
-        aiTimer: rand(0.1, 0.4),
-        attackCooldown: rand(0.3, 0.9),
+        spawnTimer: spawnDur,
+        maxSpawnTimer: spawnDur,
+        aiState: 'chase',
+        aiTimer: rand(0.1, 0.35),
+        attackCooldown: rand(0.25, 0.75),
         strikeAngle: 0,
         hitDone: false,
         parryable: false,
@@ -1085,13 +1330,15 @@
         vx: 0,
         vy: 0,
         radius: 21,
-        hp: Math.round(115 * scaleMult),
-        maxHp: Math.round(115 * scaleMult),
-        speed: 132,
+        hp: Math.round(112 * scaleMult),
+        maxHp: Math.round(112 * scaleMult),
+        speed: 134,
         facing: 1,
+        spawnTimer: spawnDur,
+        maxSpawnTimer: spawnDur,
         aiState: 'chase',
         aiTimer: 0.4,
-        attackCooldown: rand(0.9, 1.6),
+        attackCooldown: rand(1.0, 1.9),
         strikeAngle: 0,
         hitDone: false,
         parryable: false,
@@ -1109,13 +1356,15 @@
         vx: 0,
         vy: 0,
         radius: 17,
-        hp: Math.round(64 * scaleMult),
-        maxHp: Math.round(64 * scaleMult),
+        hp: Math.round(62 * scaleMult),
+        maxHp: Math.round(62 * scaleMult),
         speed: 122,
         facing: 1,
+        spawnTimer: spawnDur,
+        maxSpawnTimer: spawnDur,
         aiState: 'orbit',
         aiTimer: 0.5,
-        attackCooldown: rand(1.1, 2.1),
+        attackCooldown: rand(1.2, 2.6),
         strikeAngle: 0,
         hitDone: false,
         parryable: false,
@@ -1125,7 +1374,7 @@
         strafeSeed: Math.random() < 0.5 ? -1 : 1
       });
     } else if (type === 'boss') {
-      const hp = Math.round(820 * scaleMult);
+      const hp = Math.round(1180 * scaleMult);
       const boss = {
         type: 'boss',
         isBoss: true,
@@ -1134,17 +1383,19 @@
         y: pos.y,
         vx: 0,
         vy: 0,
-        z: 0, // vertical elevation during aerial leap!
+        z: 0,
         radius: 34,
         hp,
         maxHp: hp,
         hpTrail: hp,
         enraged: false,
-        speed: 136,
+        speed: 160,
         facing: 1,
-        aiState: 'stalk', // 'stalk' | 'sweep_windup' | 'sweep_act' | 'leap_crouch' | 'leap_air' | 'smash_windup' | 'smash_act' | 'recover' | 'stagger'
-        aiTimer: 1.0,
-        attackCooldown: 1.1,
+        spawnTimer: spawnDur,
+        maxSpawnTimer: spawnDur,
+        aiState: 'stalk',
+        aiTimer: 0.75,
+        attackCooldown: 0.75,
         strikeAngle: 0,
         leapTargetX: pos.x,
         leapTargetY: pos.y,
@@ -1155,6 +1406,7 @@
         hitDone: false,
         parryable: false,
         staggerTimer: 0,
+        staggerImmuneTimer: 0,
         hurtFlash: 0,
         animTime: 0
       };
@@ -1165,12 +1417,11 @@
       ui.bossHpTrail.style.width = '100%';
     }
 
-    // Spawn portal particles
     burstParticles(pos.x, pos.y, 14, '#c8142b', 95);
   }
 
   // --------------------------------------------------------------------------
-  // 9. COMBAT HELPERS: PARTICLES, TEXT, SHAKE, HITSTOP, PARRY
+  // 10. COMBAT HELPERS: PARTICLES, TEXT, SHAKE, HITSTOP, PARRY
   // --------------------------------------------------------------------------
   function addShake(amount) {
     state.shake = Math.max(state.shake, amount);
@@ -1223,11 +1474,11 @@
     state.combo++;
     if (state.combo > state.maxCombo) state.maxCombo = state.combo;
     state.comboTimer = 4.2;
-    const mult = 1 + Math.floor(state.combo / 4) * 0.25;
+    const mult = getComboMultiplier(state.combo);
     state.score += Math.round(points * mult);
     if (state.score > state.bestScore) {
       state.bestScore = state.score;
-      localStorage.setItem('blood_crescent_best', String(state.bestScore));
+      safeSetStorage('blood_crescent_best', state.bestScore);
     }
     ui.comboBox.classList.remove('pop');
     void ui.comboBox.offsetWidth;
@@ -1241,15 +1492,16 @@
     addShake(11);
     screenFlash('radial-gradient(circle, rgba(140,250,255,0.45), rgba(20,90,120,0.08))', 0.85);
 
-    // Instant rewards: restore Dash stamina, grant Blood meter, empower next LMB into Crimson Wave, reset Parry CD!
     player.dashStamina = Math.min(player.maxDash, player.dashStamina + 1.5);
     player.blood = Math.min(player.maxBlood, player.blood + 28);
+    const heal = Math.min(4, player.maxHp - player.hp);
+    if (heal > 0) player.hp += heal;
     player.empowered = true;
     player.parryTimer = 0.08;
-    player.parryCooldown = 0; // Chain-parries allowed!
+    player.parryDeflectGrace = 0.16;
+    player.parryCooldown = 0;
     player.iframes = Math.max(player.iframes, 0.35);
 
-    // Visual sparks (blue/white flash + shockwave ring)
     const mx = (player.x + sourceX) * 0.5;
     const my = (player.y + sourceY) * 0.5;
     burstParticles(mx, my, 24, '#9ff8ff', 310);
@@ -1267,10 +1519,10 @@
       damage: 0
     });
 
-    // Stagger melee attacker and nearby crowding enemies
-    if (attacker) {
+    if (attacker && (!attacker.isBoss || (attacker.staggerImmuneTimer || 0) <= 0)) {
       attacker.aiState = 'stagger';
-      attacker.staggerTimer = attacker.isBoss ? 1.55 : 2.2;
+      attacker.staggerTimer = attacker.isBoss ? 1.35 : 2.2;
+      if (attacker.isBoss) attacker.staggerImmuneTimer = 2.6;
       attacker.parryable = false;
       attacker.hitDone = true;
       const pushAng = Math.atan2(attacker.y - player.y, attacker.x - player.x);
@@ -1282,10 +1534,12 @@
 
     for (const e of state.enemies) {
       if (e === attacker) continue;
+      if (e.isBoss && (e.staggerImmuneTimer || 0) > 0) continue;
       const d = Math.hypot(e.x - player.x, e.y - player.y);
       if (d < 105) {
         e.aiState = 'stagger';
-        e.staggerTimer = Math.max(e.staggerTimer, e.isBoss ? 1.0 : 1.5);
+        e.staggerTimer = Math.max(e.staggerTimer, e.isBoss ? 0.95 : 1.5);
+        if (e.isBoss) e.staggerImmuneTimer = 2.4;
         e.parryable = false;
         const pa = Math.atan2(e.y - player.y, e.x - player.x);
         e.vx += Math.cos(pa) * 230;
@@ -1294,7 +1548,8 @@
     }
 
     bumpCombo(120);
-    spawnText(player.x, player.y - 26, 'PERFECT PARRY! +WAVE', '#8cf6ff', 17);
+    const healTag = heal > 0 ? ` +${Math.round(heal)} HP` : '';
+    spawnText(player.x, player.y - 26, `PERFECT PARRY! +WAVE${healTag}`, '#8cf6ff', 17);
     ui.parryPrompt.textContent = 'PERFECT PARRY! • CRIMSON WAVE ARMED';
     ui.parryPrompt.classList.remove('hidden');
     state.parryPromptTimer = 1.15;
@@ -1303,9 +1558,14 @@
   function damagePlayer(amount, srcX, srcY, canParry = true, attacker = null) {
     if (state.mode !== 'playing') return false;
 
-    // Check active Parry window!
-    if (canParry && player.parryTimer > 0) {
-      triggerPerfectParry(srcX, srcY, attacker);
+    if (canParry && (player.parryTimer > 0 || player.parryDeflectGrace > 0)) {
+      if (player.parryDeflectGrace <= 0) {
+        triggerPerfectParry(srcX, srcY, attacker);
+      } else if (attacker && !attacker.isBoss) {
+        attacker.aiState = 'stagger';
+        attacker.staggerTimer = 1.5;
+        attacker.parryable = false;
+      }
       return false;
     }
 
@@ -1336,17 +1596,15 @@
   }
 
   function damageEnemy(enemy, rawDamage, knockback, hitAngle, options = {}) {
-    const staggeredMult = enemy.aiState === 'stagger' ? 1.5 : 1.0;
+    const staggeredMult = enemy.aiState === 'stagger' ? (enemy.isBoss ? 1.4 : 1.5) : 1.0;
     const dmg = Math.round(rawDamage * staggeredMult);
     enemy.hp -= dmg;
     enemy.hurtFlash = 0.14;
 
-    // Build Blood meter on slashes
     if (!options.noBloodGain) {
       player.blood = Math.min(player.maxBlood, player.blood + (options.bloodGain ?? 6));
     }
 
-    // Knockback & light flinch
     const kbResist = enemy.isBoss ? 0.18 : enemy.type === 'knight' ? 0.55 : 1.0;
     enemy.vx += Math.cos(hitAngle) * knockback * kbResist;
     enemy.vy += Math.sin(hitAngle) * knockback * kbResist;
@@ -1369,7 +1627,6 @@
       addShake(3.2);
     }
 
-    // Blood particles + permanent floor splatter
     burstParticles(enemy.x, enemy.y, heavy ? 16 : 9, '#df152c', heavy ? 250 : 175, hitAngle, 0.85);
     burstParticles(enemy.x, enemy.y, 4, '#ffd7dc', 140, hitAngle, 0.45);
     addBloodDecal(enemy.x, enemy.y, heavy ? 1.35 : 0.7, hitAngle);
@@ -1406,7 +1663,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 10. PLAYER ACTIONS: COMBO SLASHES, CRIMSON WAVE, PARRY, DASH, BLOOD SWEEP
+  // 11. PLAYER ACTIONS: COMBO SLASHES, CRIMSON WAVE, PARRY, DASH, BLOOD SWEEP
   // --------------------------------------------------------------------------
   function tryStartDash() {
     if (player.dashStamina < 1 || player.dashTimer > 0) return false;
@@ -1418,14 +1675,15 @@
     player.iframes = Math.max(player.iframes, 0.24);
     player.attackState = 'none';
     player.parryTimer = 0;
+    player.parryActiveElapsed = 0;
+    input.lmbQueued = 0;
+    input.freshSlashQueued = 0;
 
-    // Move along WASD vector, or toward mouse cursor if standing still
-    let dx = (input.keys.KeyD || input.keys.ArrowRight ? 1 : 0) - (input.keys.KeyA || input.keys.ArrowLeft ? 1 : 0);
-    let dy = (input.keys.KeyS || input.keys.ArrowDown ? 1 : 0) - (input.keys.KeyW || input.keys.ArrowUp ? 1 : 0);
-    const len = Math.hypot(dx, dy);
-    if (len > 0.01) {
-      player.dashDirX = dx / len;
-      player.dashDirY = dy / len;
+    const { mx, my, mag } = getMovementVector();
+    if (mag > 0.1) {
+      const len = Math.hypot(mx, my) || 1;
+      player.dashDirX = mx / len;
+      player.dashDirY = my / len;
     } else {
       player.dashDirX = Math.cos(player.aimAngle);
       player.dashDirY = Math.sin(player.aimAngle);
@@ -1457,26 +1715,34 @@
     if (player.parryTimer > 0 || player.parryCooldown > 0) return false;
     if (player.attackState === 'blood_sweep') return false;
 
-    // Cancel attack recovery/windup into Parry for crisp reactive defense!
+    // On keyboard/touch, auto-face nearest parryable threat!
+    if (input.mode !== 'mouse') {
+      const threat = findAssistedTarget(player.aimAngle, 220, Math.PI, true);
+      if (threat) {
+        player.aimAngle = Math.atan2(threat.y - player.y, threat.x - player.x);
+        player.facing = Math.cos(player.aimAngle) >= 0 ? 1 : -1;
+      }
+    }
+
     player.attackState = 'none';
     player.dashTimer = 0;
-    player.parryTimer = 0.27;
-    player.parryCooldown = 0.52;
+    player.parryTimer = 0.28;
+    player.parryActiveElapsed = 0;
+    player.parryCooldown = 0.48;
+    input.lmbQueued = 0;
+    input.freshSlashQueued = 0;
 
     sfx.parryStance();
-
-    // Immediately check if any incoming enemy projectile is right inside parry reach!
     checkProjectileParry();
     return true;
   }
 
   function checkProjectileParry() {
-    if (player.parryTimer <= 0) return;
+    if (player.parryTimer <= 0 && player.parryDeflectGrace <= 0) return;
     for (const p of state.projectiles) {
       if (p.friendly || p.dead) continue;
       const d = Math.hypot(p.x - player.x, p.y - player.y);
-      if (d <= player.radius + p.radius + 38) {
-        // Deflect projectile back toward nearest enemy or cursor!
+      if (d <= player.radius + p.radius + 44) {
         p.friendly = true;
         p.deflected = true;
         let targetAng = player.aimAngle;
@@ -1488,7 +1754,21 @@
         p.vy = Math.sin(targetAng) * spd;
         p.damage = Math.round(p.damage * 3.2);
         p.life = 2.2;
-        triggerPerfectParry(p.x, p.y, null);
+
+        if (player.parryDeflectGrace <= 0) {
+          const nearOwner =
+            p.owner && !p.owner.dead && Math.hypot(p.owner.x - player.x, p.owner.y - player.y) <= 145
+              ? p.owner
+              : null;
+          triggerPerfectParry(p.x, p.y, nearOwner);
+        } else {
+          burstParticles(p.x, p.y, 10, '#9ff8ff', 210);
+          state.score += Math.round(45 * getComboMultiplier(state.combo));
+          if (state.score > state.bestScore) {
+            state.bestScore = state.score;
+            safeSetStorage('blood_crescent_best', state.bestScore);
+          }
+        }
       }
     }
   }
@@ -1509,7 +1789,6 @@
     addShake(15);
     screenFlash('radial-gradient(circle, rgba(255,30,60,0.45), rgba(80,0,15,0.15))', 0.95);
 
-    // Spawn 360-degree crimson blade storm visuals & expanding shockwave
     for (let i = 0; i < 6; i++) {
       state.slashArcs.push({
         x: player.x,
@@ -1541,7 +1820,6 @@
 
     burstParticles(player.x, player.y, 40, '#ff1e3c', 330);
 
-    // Vaporize nearby enemy projectiles & hit enemies in 180px radius
     for (const p of state.projectiles) {
       if (!p.friendly && Math.hypot(p.x - player.x, p.y - player.y) < 190) {
         p.dead = true;
@@ -1549,17 +1827,29 @@
       }
     }
 
+    let cleavedCount = 0;
     for (const e of state.enemies) {
-      if (e.dead) continue;
-      if (e.isBoss && e.z > 28) continue;
+      if (e.dead || (e.isBoss && e.z > 28)) continue;
       const d = Math.hypot(e.x - player.x, e.y - player.y);
-      if (d <= 182 + e.radius) {
+      if (d <= 184 + e.radius) {
+        cleavedCount++;
         const ang = Math.atan2(e.y - player.y, e.x - player.x);
-        damageEnemy(e, 68, 420, ang, { heavy: true, forceStagger: true, noBloodGain: true });
+        damageEnemy(e, 68, 420, ang, {
+          heavy: true,
+          forceStagger: !e.isBoss,
+          noBloodGain: true
+        });
       }
     }
 
-    spawnText(player.x, player.y - 30, 'BLOOD SWEEP!', '#ff3a58', 19);
+    const siphon = Math.min(10, cleavedCount * 2);
+    const actualHeal = Math.min(siphon, player.maxHp - player.hp);
+    if (actualHeal > 0) {
+      player.hp += actualHeal;
+    }
+
+    const siphonTag = actualHeal > 0 ? ` +${Math.round(actualHeal)} HP` : '';
+    spawnText(player.x, player.y - 30, `BLOOD SWEEP!${siphonTag}`, '#ff3a58', 19);
     return true;
   }
 
@@ -1594,17 +1884,29 @@
       return false;
     }
 
+    // Protect active parry window from accidental hold-slash cancellation
+    if (player.parryTimer > 0 && !(input.freshSlashQueued > 0 && player.parryActiveElapsed >= 0.09)) {
+      return false;
+    }
+
+    // Protect active evasive dash unless player explicitly tapped a fresh mid-dash thrust
+    if (player.dashTimer > 0 && !(input.freshSlashQueued > 0 && player.dashTimer < 0.13)) {
+      return false;
+    }
+
+    updateAiming();
     player.parryTimer = 0;
+    player.parryActiveElapsed = 0;
+    input.freshSlashQueued = 0;
     const angle = player.aimAngle;
     player.attackAngle = angle;
     player.facing = Math.cos(angle) >= 0 ? 1 : -1;
     player.hitSet.clear();
 
-    // Check Dash-Thrust!
     if (player.dashTimer > 0 || player.postDashWindow > 0) {
       player.dashTimer = 0;
       player.postDashWindow = 0;
-      player.comboStage = 4; // Dash-Thrust!
+      player.comboStage = 4;
       player.attackState = 'active';
       player.stateTimer = 0.17;
       player.vx = Math.cos(angle) * 640;
@@ -1628,7 +1930,6 @@
       return true;
     }
 
-    // Advance 3-stage combo
     if (player.comboResetTimer > 0 && player.comboStage >= 1 && player.comboStage < 3) {
       player.comboStage++;
     } else {
@@ -1650,16 +1951,12 @@
     const ang = player.attackAngle;
     sfx.slash(st === 4 ? 2 : st);
 
-    // Forward step impulse
     const lunge = st === 1 ? 190 : st === 2 ? 240 : st === 3 ? 450 : 520;
     player.vx = Math.cos(ang) * lunge;
     player.vy = Math.sin(ang) * lunge;
 
-    if (st === 3) {
-      addShake(6.5);
-    }
+    if (st === 3) addShake(6.5);
 
-    // Spawn authentic spritesheet crescent arc VFX
     const sprMap = { 1: 0, 2: 3, 3: 2, 4: 1 };
     state.slashArcs.push({
       x: player.x,
@@ -1676,7 +1973,6 @@
     });
 
     if (st === 3) {
-      // Extra outer blood surge wave on stage 3 finisher
       state.slashArcs.push({
         x: player.x,
         y: player.y,
@@ -1696,8 +1992,8 @@
   function evaluateActiveMeleeHits() {
     const st = player.comboStage;
     const ang = player.attackAngle;
-    const reach = st === 1 ? 82 : st === 2 ? 98 : st === 3 ? 118 : 112;
-    const halfArc = st === 1 ? 1.05 : st === 2 ? 1.48 : st === 3 ? 1.72 : 0.65;
+    const reach = st === 1 ? 84 : st === 2 ? 100 : st === 3 ? 120 : 114;
+    const halfArc = st === 1 ? 1.1 : st === 2 ? 1.5 : st === 3 ? 1.75 : 0.7;
     const dmg = st === 1 ? 20 : st === 2 ? 28 : st === 3 ? 46 : 34;
     const kb = st === 1 ? 180 : st === 2 ? 245 : st === 3 ? 430 : 290;
 
@@ -1721,7 +2017,6 @@
       }
     }
 
-    // Heavy stage 3 slash can also cleave incoming enemy orbs!
     if (st === 3) {
       for (const p of state.projectiles) {
         if (p.friendly || p.dead) continue;
@@ -1736,7 +2031,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 11. COLLISION & OBSTACLE RESOLUTION
+  // 12. COLLISION & ENEMY / BOSS AI
   // --------------------------------------------------------------------------
   function resolveArenaBoundsAndPillars(ent) {
     const minX = ARENA.wallPad + ent.radius;
@@ -1746,7 +2041,7 @@
     ent.x = clamp(ent.x, minX, maxX);
     ent.y = clamp(ent.y, minY, maxY);
 
-    if (ent.z && ent.z > 20) return; // Airborne boss leaps cleanly over pillars
+    if (ent.z && ent.z > 20) return;
 
     for (const pil of ARENA.pillars) {
       const dx = ent.x - pil.x;
@@ -1761,9 +2056,6 @@
     }
   }
 
-  // --------------------------------------------------------------------------
-  // 12. ENEMY & SKULL-REAPER BOSS AI
-  // --------------------------------------------------------------------------
   function updateEnemies(dt) {
     let anyParryWindowNear = false;
 
@@ -1774,21 +2066,23 @@
       e.animTime += dt;
       if (e.hurtFlash > 0) e.hurtFlash = Math.max(0, e.hurtFlash - dt);
       if (e.attackCooldown > 0) e.attackCooldown = Math.max(0, e.attackCooldown - dt);
+      if (e.staggerImmuneTimer > 0) e.staggerImmuneTimer = Math.max(0, e.staggerImmuneTimer - dt);
 
-      if (e.isBoss) {
-        updateBossAI(e, dt);
-      } else if (e.type === 'shadow') {
-        updateShadowAI(e, dt);
-      } else if (e.type === 'knight') {
-        updateKnightAI(e, dt);
-      } else if (e.type === 'caster') {
-        updateCasterAI(e, dt);
+      if (e.spawnTimer > 0) {
+        e.spawnTimer = Math.max(0, e.spawnTimer - dt);
+        e.facing = player.x >= e.x ? 1 : -1;
+        if (e.isBoss) e.hpTrail = lerp(e.hpTrail, Math.max(0, e.hp), Math.min(1, dt * 4.5));
+        continue;
       }
 
-      // Soft separation between enemies
+      if (e.isBoss) updateBossAI(e, dt);
+      else if (e.type === 'shadow') updateShadowAI(e, dt);
+      else if (e.type === 'knight') updateKnightAI(e, dt);
+      else if (e.type === 'caster') updateCasterAI(e, dt);
+
       for (let j = i + 1; j < state.enemies.length; j++) {
         const o = state.enemies[j];
-        if (o.dead || (e.z > 20) || (o.z > 20)) continue;
+        if (o.dead || e.z > 20 || o.z > 20) continue;
         const dx = e.x - o.x;
         const dy = e.y - o.y;
         const d = Math.hypot(dx, dy);
@@ -1815,9 +2109,8 @@
       }
     }
 
-    // Also check nearby incoming projectiles for reticle parry alert
     for (const p of state.projectiles) {
-      if (!p.friendly && !p.dead && Math.hypot(p.x - player.x, p.y - player.y) < 150) {
+      if (!p.friendly && !p.dead && Math.hypot(p.x - player.x, p.y - player.y) < 155) {
         anyParryWindowNear = true;
       }
     }
@@ -1845,21 +2138,27 @@
       e.x += Math.cos(flank) * e.speed * dt;
       e.y += Math.sin(flank) * e.speed * dt;
 
-      if (dist < 68 && e.attackCooldown <= 0) {
+      if (dist < 78 && e.attackCooldown <= 0) {
         e.aiState = 'windup';
-        e.aiTimer = 0.36;
+        e.aiTimer = 0.33;
         e.strikeAngle = toPlayer;
         e.hitDone = false;
       }
     } else if (e.aiState === 'windup') {
       e.aiTimer -= dt;
-      e.parryable = e.aiTimer < 0.24;
+      if (e.aiTimer > 0.18) {
+        e.strikeAngle = toPlayer;
+        e.facing = dx >= 0 ? 1 : -1;
+        e.x += Math.cos(toPlayer) * 52 * dt;
+        e.y += Math.sin(toPlayer) * 52 * dt;
+      }
+      e.parryable = e.aiTimer < 0.23;
       if (e.aiTimer <= 0) {
         e.aiState = 'strike';
-        e.aiTimer = 0.16;
+        e.aiTimer = 0.17;
         e.parryable = true;
-        e.vx = Math.cos(e.strikeAngle) * 370;
-        e.vy = Math.sin(e.strikeAngle) * 370;
+        e.vx = Math.cos(e.strikeAngle) * 435;
+        e.vy = Math.sin(e.strikeAngle) * 435;
       }
     } else if (e.aiState === 'strike') {
       e.aiTimer -= dt;
@@ -1906,7 +2205,6 @@
       }
     } else if (e.aiState === 'windup') {
       e.aiTimer -= dt;
-      // Track slightly during early windup, lock angle in final 0.25s
       if (e.aiTimer > 0.25) {
         e.strikeAngle = toPlayer;
         e.facing = dx >= 0 ? 1 : -1;
@@ -1922,10 +2220,7 @@
       }
     } else if (e.aiState === 'strike') {
       e.aiTimer -= dt;
-      // Crimson lance trail particles
-      if (Math.random() < 0.7) {
-        burstParticles(e.x, e.y, 1, '#ff2640', 60);
-      }
+      if (Math.random() < 0.7) burstParticles(e.x, e.y, 1, '#ff2640', 60);
       if (!e.hitDone && Math.hypot(player.x - e.x, player.y - e.y) <= e.radius + player.radius + 24) {
         e.hitDone = true;
         damagePlayer(24, e.x, e.y, true, e);
@@ -1933,8 +2228,8 @@
       if (e.aiTimer <= 0) {
         e.parryable = false;
         e.aiState = 'recover';
-        e.aiTimer = 0.65;
-        e.attackCooldown = rand(1.3, 2.1);
+        e.aiTimer = 0.6;
+        e.attackCooldown = rand(1.25, 2.0);
       }
     } else if (e.aiState === 'recover') {
       e.aiTimer -= dt;
@@ -1974,12 +2269,19 @@
       }
     } else if (e.aiState === 'cast') {
       e.aiTimer -= dt;
-      e.strikeAngle = toPlayer;
+      if (e.aiTimer > 0.16) {
+        e.strikeAngle = toPlayer;
+      }
       if (e.aiTimer <= 0) {
-        // Fire 1 orb on early waves, or 3-orb spread from wave 3+
-        const spreadCount = state.waveIndex >= 2 ? 3 : 1;
+        const spreadCount = state.waveIndex >= 3 ? 3 : state.waveIndex === 2 ? 2 : 1;
+        const orbSpeed = spreadCount === 1 ? 300 : 292;
         for (let k = 0; k < spreadCount; k++) {
-          const offset = spreadCount === 1 ? 0 : (k - 1) * 0.24;
+          const offset =
+            spreadCount === 1
+              ? 0
+              : spreadCount === 2
+              ? (k - 0.5) * 0.28
+              : (k - 1) * 0.24;
           const ang = e.strikeAngle + offset;
           state.projectiles.push({
             kind: 'orb',
@@ -1987,8 +2289,8 @@
             owner: e,
             x: e.x + Math.cos(ang) * 20,
             y: e.y + Math.sin(ang) * 20,
-            vx: Math.cos(ang) * 290,
-            vy: Math.sin(ang) * 290,
+            vx: Math.cos(ang) * orbSpeed,
+            vy: Math.sin(ang) * orbSpeed,
             angle: ang,
             radius: 13,
             damage: 16,
@@ -1998,20 +2300,31 @@
         }
         burstParticles(e.x, e.y, 8, '#ff3558', 110);
         e.aiState = 'orbit';
-        e.attackCooldown = rand(1.9, 2.9);
+        e.attackCooldown = rand(1.85, 2.75);
       }
     }
   }
 
   function updateBossAI(b, dt) {
-    // Trail bar & Phase II Enrage check at 55% HP
     b.hpTrail = lerp(b.hpTrail, Math.max(0, b.hp), Math.min(1, dt * 4.5));
-    if (!b.enraged && b.hp <= b.maxHp * 0.55) {
+    if (!b.enraged && b.hp <= b.maxHp * 0.58) {
       b.enraged = true;
-      b.speed = 165;
+      b.speed = 192;
+      if (b.aiState === 'stagger') {
+        b.aiState = 'stalk';
+        b.staggerTimer = 0;
+        b.attackCooldown = 0.55;
+      }
+      b.staggerImmuneTimer = Math.max(b.staggerImmuneTimer, 1.4);
       ui.bossPhase.textContent = 'PHASE II • BLOOD ECLIPSE';
       sfx.bloodSweep();
       addShake(14);
+      const pd = Math.hypot(player.x - b.x, player.y - b.y);
+      if (pd < 140 && pd > 1) {
+        const pa = Math.atan2(player.y - b.y, player.x - b.x);
+        player.vx += Math.cos(pa) * 320;
+        player.vy += Math.sin(pa) * 320;
+      }
       state.shockwaves.push({
         x: b.x,
         y: b.y,
@@ -2024,7 +2337,6 @@
         friendly: true
       });
       spawnText(b.x, b.y - 42, 'BLOOD ECLIPSE ENRAGED!', '#ff3a58', 20);
-      // Summon 2 shadow acolytes on enrage
       spawnEnemy('shadow', pickPerimeterSpawn());
       spawnEnemy('shadow', pickPerimeterSpawn());
     }
@@ -2050,7 +2362,6 @@
       b.y += Math.sin(toPlayer) * b.speed * dt;
 
       if (b.attackCooldown <= 0) {
-        // Choose signature attack based on distance & last move
         let pick;
         if (dist > 280 && b.lastMove !== 'leap') {
           pick = Math.random() < 0.65 ? 'leap' : 'sweep';
@@ -2095,9 +2406,8 @@
         b.vx = Math.cos(b.strikeAngle) * 280;
         b.vy = Math.sin(b.strikeAngle) * 280;
 
-        // Hurl sweeping fan of crimson crescent projectiles!
         const count = b.enraged ? 5 : 3;
-        const step = 0.28;
+        const step = 0.27;
         for (let k = 0; k < count; k++) {
           const ang = b.strikeAngle + (k - (count - 1) / 2) * step;
           state.projectiles.push({
@@ -2106,11 +2416,11 @@
             owner: b,
             x: b.x + Math.cos(ang) * 34,
             y: b.y + Math.sin(ang) * 34,
-            vx: Math.cos(ang) * (b.enraged ? 390 : 340),
-            vy: Math.sin(ang) * (b.enraged ? 390 : 340),
+            vx: Math.cos(ang) * (b.enraged ? 415 : 355),
+            vy: Math.sin(ang) * (b.enraged ? 415 : 355),
             angle: ang,
             radius: 18,
-            damage: 20,
+            damage: 22,
             life: 2.8,
             maxLife: 2.8
           });
@@ -2120,16 +2430,15 @@
       b.aiTimer -= dt;
       if (!b.hitDone && dist <= b.radius + player.radius + 54) {
         b.hitDone = true;
-        damagePlayer(24, b.x, b.y, true, b);
+        damagePlayer(25, b.x, b.y, true, b);
       }
       if (b.aiTimer <= 0) {
         b.parryable = false;
         b.aiState = 'recover';
-        b.aiTimer = b.enraged ? 0.52 : 0.72;
+        b.aiTimer = b.enraged ? 0.42 : 0.58;
       }
     } else if (b.aiState === 'leap_crouch') {
       b.aiTimer -= dt;
-      // Track player slightly before takeoff
       b.leapTargetX = lerp(b.leapTargetX, clamp(player.x, 110, ARENA.w - 110), dt * 3.5);
       b.leapTargetY = lerp(b.leapTargetY, clamp(player.y, 110, ARENA.h - 110), dt * 3.5);
       if (b.aiTimer <= 0) {
@@ -2155,37 +2464,36 @@
         sfx.bossSlam();
         addShake(15);
 
-        // Landing impact + expanding Ground Shockwave Ring!
-        if (Math.hypot(player.x - b.x, player.y - b.y) <= 84) {
-          damagePlayer(28, b.x, b.y, true, b);
+        if (Math.hypot(player.x - b.x, player.y - b.y) <= 88) {
+          damagePlayer(30, b.x, b.y, true, b);
         }
 
         state.shockwaves.push({
           x: b.x,
           y: b.y,
           r: 36,
-          maxR: b.enraged ? 260 : 215,
+          maxR: b.enraged ? 275 : 225,
           color: '#ff2442',
           width: 7,
           life: 0.52,
           maxLife: 0.52,
           friendly: false,
           owner: b,
-          damage: 18,
+          damage: 20,
           hitPlayer: false
         });
 
         if (b.enraged) {
-          for (let k = 0; k < 6; k++) {
-            const ang = (k * TAU) / 6;
+          for (let k = 0; k < 8; k++) {
+            const ang = (k * TAU) / 8;
             state.projectiles.push({
               kind: 'orb',
               friendly: false,
               owner: b,
               x: b.x + Math.cos(ang) * 28,
               y: b.y + Math.sin(ang) * 28,
-              vx: Math.cos(ang) * 275,
-              vy: Math.sin(ang) * 275,
+              vx: Math.cos(ang) * 290,
+              vy: Math.sin(ang) * 290,
               angle: ang,
               radius: 13,
               damage: 16,
@@ -2197,7 +2505,7 @@
 
         burstParticles(b.x, b.y, 32, '#ff2640', 300);
         b.aiState = 'recover';
-        b.aiTimer = b.enraged ? 0.6 : 0.85;
+        b.aiTimer = b.enraged ? 0.46 : 0.68;
       }
     } else if (b.aiState === 'smash_windup') {
       b.aiTimer -= dt;
@@ -2216,15 +2524,14 @@
         b.vx = Math.cos(b.strikeAngle) * 390;
         b.vy = Math.sin(b.strikeAngle) * 390;
 
-        // Heavy Crimson Crescent Flail Smash shockwave bolt forward!
         state.projectiles.push({
           kind: 'boss_comet',
           friendly: false,
           owner: b,
           x: b.x + Math.cos(b.strikeAngle) * 42,
           y: b.y + Math.sin(b.strikeAngle) * 42,
-          vx: Math.cos(b.strikeAngle) * 450,
-          vy: Math.sin(b.strikeAngle) * 450,
+          vx: Math.cos(b.strikeAngle) * 480,
+          vy: Math.sin(b.strikeAngle) * 480,
           angle: b.strikeAngle,
           radius: 22,
           damage: 26,
@@ -2238,26 +2545,26 @@
       const hitY = b.y + Math.sin(b.strikeAngle) * 44;
       if (!b.hitDone && Math.hypot(player.x - hitX, player.y - hitY) <= 68) {
         b.hitDone = true;
-        damagePlayer(30, b.x, b.y, true, b);
+        damagePlayer(32, b.x, b.y, true, b);
       }
       if (b.aiTimer <= 0) {
         b.parryable = false;
         b.smashChainsLeft--;
         if (b.smashChainsLeft > 0) {
           b.aiState = 'smash_windup';
-          b.aiTimer = 0.38;
+          b.aiTimer = 0.34;
           b.strikeAngle = toPlayer;
           b.hitDone = false;
         } else {
           b.aiState = 'recover';
-          b.aiTimer = b.enraged ? 0.65 : 0.92;
+          b.aiTimer = b.enraged ? 0.48 : 0.68;
         }
       }
     } else if (b.aiState === 'recover') {
       b.aiTimer -= dt;
       if (b.aiTimer <= 0) {
         b.aiState = 'stalk';
-        b.attackCooldown = b.enraged ? 0.65 : 1.05;
+        b.attackCooldown = b.enraged ? 0.46 : 0.72;
       }
     }
   }
@@ -2267,8 +2574,8 @@
   // --------------------------------------------------------------------------
   function updateSimulation(dt) {
     state.time += dt;
+    state.viewScale = computeViewScale();
 
-    // Ambient embers
     for (const em of state.embers) {
       em.x += em.vx * dt;
       em.y += em.vy * dt;
@@ -2280,13 +2587,11 @@
 
     if (state.mode !== 'playing') return;
 
-    // Hitstop freeze frames (visual shake decays slightly, simulation pauses for impact!)
     if (state.hitstop > 0) {
       state.hitstop = Math.max(0, state.hitstop - dt);
       return;
     }
 
-    // Timers
     if (state.waveBannerTimer > 0) {
       state.waveBannerTimer -= dt;
       if (state.waveBannerTimer <= 0) ui.waveBanner.classList.add('hidden');
@@ -2300,33 +2605,25 @@
       if (state.comboTimer <= 0) state.combo = 0;
     }
 
-    //Queued input decay
+    // Hold-to-combo support for Laptop Arrow Keys, Laptop Slash Keys (J/Z/Enter), & Touch Slash Button
+    const laptopSlashHeld =
+      input.keys.KeyJ || input.keys.KeyZ || input.keys.Enter ||
+      input.keys.ArrowUp || input.keys.ArrowDown || input.keys.ArrowLeft || input.keys.ArrowRight;
+
+    if (laptopSlashHeld || input.slashTouchId !== null || input.slashHeld) {
+      if (player.attackState === 'none' && player.parryTimer <= 0 && player.dashTimer <= 0) {
+        input.lmbQueued = Math.max(input.lmbQueued, 0.08);
+      }
+    }
+
     if (input.lmbQueued > 0) input.lmbQueued = Math.max(0, input.lmbQueued - dt);
+    if (input.freshSlashQueued > 0) input.freshSlashQueued = Math.max(0, input.freshSlashQueued - dt);
     if (input.rmbQueued > 0) input.rmbQueued = Math.max(0, input.rmbQueued - dt);
     if (input.dashQueued > 0) input.dashQueued = Math.max(0, input.dashQueued - dt);
     if (input.specialQueued > 0) input.specialQueued = Math.max(0, input.specialQueued - dt);
 
-    // Update world mouse position & player aim
-    input.worldMouseX = state.camX - canvas.width * 0.5 + input.mouseX;
-    input.worldMouseY = state.camY - canvas.height * 0.5 + input.mouseY;
-    player.aimAngle = Math.atan2(input.worldMouseY - player.y, input.worldMouseX - player.x);
-    if (player.attackState === 'none' && player.dashTimer <= 0) {
-      player.facing = Math.cos(player.aimAngle) >= 0 ? 1 : -1;
-    }
+    updateAiming();
 
-    // Target lock lookup near mouse cursor / forward range
-    state.lockedTarget = null;
-    let bestLockDist = 115;
-    for (const e of state.enemies) {
-      if (e.dead) continue;
-      const d = Math.hypot(e.x - input.worldMouseX, e.y - input.worldMouseY);
-      if (d < bestLockDist) {
-        bestLockDist = d;
-        state.lockedTarget = e;
-      }
-    }
-
-    // Player timers & stamina recharge
     player.animTime += dt;
     player.hpTrail = lerp(player.hpTrail, player.hp, Math.min(1, dt * 5));
     player.dashStamina = Math.min(player.maxDash, player.dashStamina + dt * 0.58);
@@ -2335,18 +2632,20 @@
     if (player.postDashWindow > 0) player.postDashWindow = Math.max(0, player.postDashWindow - dt);
     if (player.comboResetTimer > 0) player.comboResetTimer = Math.max(0, player.comboResetTimer - dt);
     if (player.parryCooldown > 0) player.parryCooldown = Math.max(0, player.parryCooldown - dt);
+    if (player.parryDeflectGrace > 0) player.parryDeflectGrace = Math.max(0, player.parryDeflectGrace - dt);
     if (player.parryTimer > 0) {
+      player.parryActiveElapsed += dt;
       player.parryTimer = Math.max(0, player.parryTimer - dt);
+      checkProjectileParry();
+    } else if (player.parryDeflectGrace > 0) {
       checkProjectileParry();
     }
 
-    // Execute buffered player actions (Priority: Special -> Parry -> Dash -> Slash)
     if (input.specialQueued > 0 && tryStartBloodSweep()) input.specialQueued = 0;
     if (input.rmbQueued > 0 && tryStartParry()) input.rmbQueued = 0;
     if (input.dashQueued > 0 && tryStartDash()) input.dashQueued = 0;
     if (input.lmbQueued > 0 && tryStartSlash()) input.lmbQueued = 0;
 
-    // Player state machine & movement
     if (player.dashTimer > 0) {
       player.dashTimer -= dt;
       player.x += player.dashDirX * 720 * dt;
@@ -2357,15 +2656,7 @@
         spawnAfterImage();
       }
     } else {
-      // WASD Movement
-      let mx = (input.keys.KeyD || input.keys.ArrowRight ? 1 : 0) - (input.keys.KeyA || input.keys.ArrowLeft ? 1 : 0);
-      let my = (input.keys.KeyS || input.keys.ArrowDown ? 1 : 0) - (input.keys.KeyW || input.keys.ArrowUp ? 1 : 0);
-      const mlen = Math.hypot(mx, my);
-      if (mlen > 0.01) {
-        mx /= mlen;
-        my /= mlen;
-      }
-
+      const { mx, my } = getMovementVector();
       const moveMult =
         player.attackState === 'windup' || player.attackState === 'active'
           ? 0.28
@@ -2382,7 +2673,6 @@
       player.vy *= pdamp;
     }
 
-    // Attack state machine progression
     if (player.attackState === 'windup') {
       player.stateTimer -= dt;
       if (player.stateTimer <= 0) {
@@ -2401,19 +2691,14 @@
       }
     } else if (player.attackState === 'recover') {
       player.stateTimer -= dt;
-      if (player.stateTimer <= 0) {
-        player.attackState = 'none';
-      }
+      if (player.stateTimer <= 0) player.attackState = 'none';
     } else if (player.attackState === 'blood_sweep') {
       player.stateTimer -= dt;
-      if (player.stateTimer <= 0) {
-        player.attackState = 'none';
-      }
+      if (player.stateTimer <= 0) player.attackState = 'none';
     }
 
     resolveArenaBoundsAndPillars(player);
 
-    // Wave group spawning & wave completion check
     state.waveClock += dt;
     let unspawnedGroups = 0;
     for (const g of state.pendingGroups) {
@@ -2430,10 +2715,8 @@
       }
     }
 
-    // Update enemies
     updateEnemies(dt);
 
-    // Update projectiles
     for (const p of state.projectiles) {
       if (p.dead) continue;
       p.x += p.vx * dt;
@@ -2450,7 +2733,6 @@
         continue;
       }
 
-      // Pillar block (Crimson Wave pierces over low pillars, orbs hit pillars)
       if (!p.pierce) {
         for (const pil of ARENA.pillars) {
           if (Math.hypot(p.x - pil.x, p.y - pil.y) < pil.r + p.radius * 0.6) {
@@ -2473,9 +2755,8 @@
               cyan: p.deflected || p.kind === 'crimson_wave',
               forceStagger: !e.isBoss
             });
-            if (p.pierce) {
-              p.hitIds.add(e);
-            } else {
+            if (p.pierce) p.hitIds.add(e);
+            else {
               p.dead = true;
               break;
             }
@@ -2483,7 +2764,7 @@
         }
       } else {
         if (Math.hypot(player.x - p.x, player.y - p.y) <= player.radius + p.radius) {
-          if (player.parryTimer > 0) {
+          if (player.parryTimer > 0 || player.parryDeflectGrace > 0) {
             checkProjectileParry();
           } else {
             damagePlayer(p.damage, p.x, p.y, true, null);
@@ -2494,7 +2775,6 @@
     }
     state.projectiles = state.projectiles.filter((p) => !p.dead);
 
-    // Update shockwaves (including Boss ground shockwave ring!)
     for (const sw of state.shockwaves) {
       sw.life -= dt;
       const t = 1 - Math.max(0, sw.life) / sw.maxLife;
@@ -2510,7 +2790,6 @@
     }
     state.shockwaves = state.shockwaves.filter((s) => s.life > 0);
 
-    // Slash arcs, after-images, particles, floating texts
     for (const a of state.slashArcs) {
       a.life -= dt;
       if (a.followPlayer) {
@@ -2541,28 +2820,58 @@
     }
     state.floatingTexts = state.floatingTexts.filter((f) => f.life > 0);
 
-    // Advance wave when arena is cleared!
     if (unspawnedGroups === 0 && state.enemies.length === 0 && state.mode === 'playing') {
+      if (!state.waveClearedAwarded) {
+        state.waveClearedAwarded = true;
+        const isFinalWin = !state.endless && state.waveIndex >= WAVES.length - 1;
+        sfx.waveClear(isFinalWin);
+        const clearBonus = (state.waveIndex + 1) * 300;
+        state.score += clearBonus;
+        if (state.score > state.bestScore) {
+          state.bestScore = state.score;
+          safeSetStorage('blood_crescent_best', state.bestScore);
+        }
+        if (!isFinalWin) {
+          spawnText(player.x, player.y - 26, `WAVE CLEARED! +${clearBonus}`, '#f4c87a', 17);
+        }
+      }
       state.waveClearDelay += dt;
       if (state.waveClearDelay >= 1.25) {
         if (!state.endless && state.waveIndex >= WAVES.length - 1) {
           endRun(true);
         } else {
           state.waveIndex++;
-          player.hp = Math.min(player.maxHp, player.hp + 20);
-          spawnText(player.x, player.y - 22, '+20 VITALITY RESTORED', '#6ff7a8', 15);
+          player.hp = Math.min(player.maxHp, player.hp + 18);
+          spawnText(player.x, player.y - 22, '+18 VITALITY RESTORED', '#6ff7a8', 15);
           beginWave(state.waveIndex);
         }
       }
     }
 
-    // Smooth camera tracking biased slightly toward mouse aim + screen shake
-    const lookX = clamp((input.worldMouseX - player.x) * 0.18, -125, 125);
-    const lookY = clamp((input.worldMouseY - player.y) * 0.18, -85, 85);
-    const targetCamX = clamp(player.x + lookX, canvas.width * 0.5 - 60, Math.max(canvas.width * 0.5 - 60, ARENA.w - canvas.width * 0.5 + 60));
-    const targetCamY = clamp(player.y + lookY, canvas.height * 0.5 - 60, Math.max(canvas.height * 0.5 - 60, ARENA.h - canvas.height * 0.5 + 60));
-    state.camX = lerp(state.camX, ARENA.w <= canvas.width ? ARENA.w / 2 : targetCamX, Math.min(1, dt * 8.5));
-    state.camY = lerp(state.camY, ARENA.h <= canvas.height ? ARENA.h / 2 : targetCamY, Math.min(1, dt * 8.5));
+    // Camera look-ahead (uses aimAngle in keyboard/touch modes, cursor offset in mouse mode)
+    const lookX =
+      input.mode === 'mouse'
+        ? clamp((input.worldMouseX - player.x) * 0.18, -125, 125)
+        : Math.cos(player.aimAngle) * 52;
+    const lookY =
+      input.mode === 'mouse'
+        ? clamp((input.worldMouseY - player.y) * 0.18, -85, 85)
+        : Math.sin(player.aimAngle) * 38;
+
+    const halfVisW = (canvas.width * 0.5) / state.viewScale;
+    const halfVisH = (canvas.height * 0.5) / state.viewScale;
+
+    const targetCamX =
+      ARENA.w <= halfVisW * 2
+        ? ARENA.w / 2
+        : clamp(player.x + lookX, halfVisW - 60, Math.max(halfVisW - 60, ARENA.w - halfVisW + 60));
+    const targetCamY =
+      ARENA.h <= halfVisH * 2
+        ? ARENA.h / 2
+        : clamp(player.y + lookY, halfVisH - 60, Math.max(halfVisH - 60, ARENA.h - halfVisH + 60));
+
+    state.camX = lerp(state.camX, targetCamX, Math.min(1, dt * 8.5));
+    state.camY = lerp(state.camY, targetCamY, Math.min(1, dt * 8.5));
 
     if (state.shake > 0) {
       state.shakeX = rand(-state.shake, state.shake);
@@ -2578,7 +2887,9 @@
 
   function endRun(victory) {
     state.mode = victory ? 'victory' : 'gameover';
-    canvas.classList.remove('combat-cursor');
+    state.lastRunVictory = victory;
+    resetTouchInputs();
+    syncControlOverlays();
     ui.endScreen.classList.remove('hidden');
 
     if (victory) {
@@ -2599,6 +2910,32 @@
     ui.statParries.textContent = String(state.parriesLanded);
     ui.statKills.textContent = String(state.kills);
     ui.statBest.textContent = state.bestScore.toLocaleString();
+
+    // Prepare Cloudflare D1 Leaderboard submission UI
+    const savedName = safeGetStorage('blood_crescent_name', '');
+    if (savedName && !ui.playerNameInput.value) {
+      ui.playerNameInput.value = savedName;
+    }
+
+    ui.submitStatus.className = 'submit-status';
+    if (state.debugRun) {
+      ui.btnSubmitScore.disabled = true;
+      ui.playerNameInput.disabled = true;
+      ui.submitStatus.textContent = 'Debug (#boss) run — start from Wave 1 to inscribe on the leaderboard.';
+    } else if (state.score <= 0) {
+      ui.btnSubmitScore.disabled = true;
+      ui.playerNameInput.disabled = true;
+      ui.submitStatus.textContent = 'Score at least 1 point to enter the Hall of Blood.';
+    } else if (state.submittedRun) {
+      ui.btnSubmitScore.disabled = true;
+      ui.playerNameInput.disabled = true;
+      ui.submitStatus.classList.add('success');
+      ui.submitStatus.textContent = 'Score already inscribed for this run.';
+    } else {
+      ui.btnSubmitScore.disabled = false;
+      ui.playerNameInput.disabled = false;
+      ui.submitStatus.textContent = 'Inscribe your run in the global Cloudflare D1 Hall of Blood.';
+    }
   }
 
   function updateHud() {
@@ -2623,13 +2960,33 @@
     }
 
     ui.empoweredBadge.classList.toggle('hidden', !player.empowered);
-    ui.enemiesLeft.textContent = `HOSTILES REMAINING: ${state.enemies.length}`;
+    ui.enemiesLeft.textContent = `HOSTILES REMAINING: ${getRemainingHostilesCount()}`;
     ui.scoreVal.textContent = state.score.toLocaleString();
 
-    const dispCombo = Math.max(1, state.combo);
-    ui.comboMult.textContent = `x${dispCombo}`;
-    ui.comboBox.classList.toggle('active', state.combo >= 2);
+    ui.comboMult.textContent = state.combo > 0 ? `x${state.combo}` : '0';
+    if (ui.comboSub) {
+      const mult = getComboMultiplier(state.combo);
+      ui.comboSub.textContent = mult >= 5 ? '5.00x MAX' : `${mult.toFixed(2)}x SCORE`;
+    }
+    ui.comboBox.classList.toggle('active', state.combo >= 1);
     ui.comboTimerFill.style.width = state.combo > 0 ? `${clamp((state.comboTimer / 4.2) * 100, 0, 100)}%` : '0%';
+
+    // Touch controls live status
+    if (input.mode === 'touch') {
+      ui.touchSlash.classList.toggle('empowered', player.empowered);
+      ui.touchSlashTitle.textContent = player.empowered ? 'WAVE!' : 'SLASH';
+      ui.touchSlashSub.textContent = player.empowered ? 'EMPOWERED' : 'COMBO';
+
+      ui.touchParry.classList.toggle('alert', state.parryAlertActive);
+
+      const pips = Math.floor(player.dashStamina);
+      ui.touchDash.classList.toggle('depleted', pips < 1);
+      ui.touchDashSub.textContent = `${pips} / 3`;
+
+      ui.touchSweep.classList.toggle('ready', sweepReady);
+      ui.touchSweepFill.style.height = `${bloodPct}%`;
+      ui.touchSweepSub.textContent = sweepReady ? 'READY!' : `${Math.floor(bloodPct)}%`;
+    }
 
     const boss = state.enemies.find((e) => e.isBoss);
     if (boss) {
@@ -2639,7 +2996,128 @@
   }
 
   // --------------------------------------------------------------------------
-  // 14. RENDERER (CRISP PIXEL ART + GOTHIC LIGHTING, ARCS & 360° RETICLE)
+  // 14. CLOUDFLARE D1 LEADERBOARD CLIENT (/api/leaderboard)
+  // --------------------------------------------------------------------------
+  let previousModalBeforeLb = null;
+
+  function formatModeLabel(m) {
+    if (m === 'keyboard') return 'LAPTOP';
+    if (m === 'touch') return 'TOUCH';
+    return 'M&K';
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function renderLeaderboardRows(entries) {
+    if (!entries || entries.length === 0) {
+      ui.lbTbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#a69698;padding:18px;">No warriors inscribed yet. Claim Rank #1!</td></tr>';
+      return;
+    }
+
+    ui.lbTbody.innerHTML = entries
+      .map((row, idx) => {
+        const rank = idx + 1;
+        const rankClass = rank <= 3 ? `lb-rank-${rank}` : '';
+        const highlight = row.id && row.id === state.lastSubmittedId ? 'lb-highlight' : '';
+        const victor = row.victory ? '<span class="lb-victor-badge">VICTOR</span>' : '';
+        return `<tr class="${highlight}">
+          <td class="${rankClass}">#${rank}</td>
+          <td class="${rankClass}">${escapeHtml(row.playerName)}${victor}</td>
+          <td><strong>${Number(row.score).toLocaleString()}</strong></td>
+          <td>W${Number(row.wave)}</td>
+          <td>x${Number(row.maxCombo)}</td>
+          <td>${Number(row.parries)}</td>
+          <td>${formatModeLabel(row.inputMode)}</td>
+        </tr>`;
+      })
+      .join('');
+  }
+
+  async function loadLeaderboard() {
+    ui.lbStatus.textContent = 'Querying Cloudflare D1 sanctum records...';
+    try {
+      const res = await fetch('/api/leaderboard?limit=15', { method: 'GET' });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      renderLeaderboardRows(data.entries);
+      ui.lbStatus.textContent = `Top ${data.entries.length || 0} inscribed runs across the realm.`;
+    } catch (err) {
+      ui.lbStatus.textContent = 'Leaderboard offline in standalone static preview (use wrangler dev for D1).';
+      ui.lbTbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#a69698;padding:18px;">Unable to reach /api/leaderboard.</td></tr>';
+    }
+  }
+
+  function openLeaderboardModal(fromScreenEl) {
+    previousModalBeforeLb = fromScreenEl;
+    if (fromScreenEl) fromScreenEl.classList.add('hidden');
+    ui.leaderboardScreen.classList.remove('hidden');
+    loadLeaderboard();
+  }
+
+  function closeLeaderboardModal() {
+    ui.leaderboardScreen.classList.add('hidden');
+    if (previousModalBeforeLb) {
+      previousModalBeforeLb.classList.remove('hidden');
+    }
+  }
+
+  async function submitRunToLeaderboard(ev) {
+    ev.preventDefault();
+    if (state.submittedRun || state.debugRun || state.score <= 0) return;
+
+    const playerName = (ui.playerNameInput.value || '').trim().toUpperCase() || 'CURSED BLADE';
+    safeSetStorage('blood_crescent_name', playerName);
+
+    ui.btnSubmitScore.disabled = true;
+    ui.playerNameInput.disabled = true;
+    ui.submitStatus.className = 'submit-status';
+    ui.submitStatus.textContent = 'Inscribing into Cloudflare D1...';
+
+    try {
+      const payload = {
+        playerName,
+        score: state.score,
+        wave: state.waveIndex + 1,
+        maxCombo: state.maxCombo,
+        parries: state.parriesLanded,
+        kills: state.kills,
+        victory: state.lastRunVictory,
+        inputMode: input.mode
+      };
+
+      const res = await fetch('/api/leaderboard', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+
+      state.submittedRun = true;
+      state.lastSubmittedId = Number(data.id || 0);
+      ui.submitStatus.className = 'submit-status success';
+      ui.submitStatus.textContent = `INSCRIBED! GLOBAL RANK #${data.rank} IN THE HALL OF BLOOD!`;
+      renderLeaderboardRows(data.entries || []);
+    } catch (err) {
+      ui.btnSubmitScore.disabled = false;
+      ui.playerNameInput.disabled = false;
+      ui.submitStatus.className = 'submit-status error';
+      ui.submitStatus.textContent = `Could not submit score: ${err.message}`;
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // 15. RENDERER (CRISP PIXEL ART + GOTHIC LIGHTING, ARCS & AIM INDICATORS)
   // --------------------------------------------------------------------------
   function drawSpriteCentered(spr, x, y, scale, flipX = 1, rotation = 0, alpha = 1) {
     if (!spr) return;
@@ -2660,37 +3138,109 @@
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
     ctx.save();
-    const viewX = Math.round(canvas.width * 0.5 - state.camX + state.shakeX);
-    const viewY = Math.round(canvas.height * 0.5 - state.camY + state.shakeY);
-    ctx.translate(viewX, viewY);
+    ctx.translate(canvas.width * 0.5 + state.shakeX, canvas.height * 0.5 + state.shakeY);
+    ctx.scale(state.viewScale, state.viewScale);
+    ctx.translate(-Math.round(state.camX), -Math.round(state.camY));
 
     // 1. Floor + persistent blood splatters
     ctx.drawImage(floorCanvas, 0, 0);
 
-    // 2. Boss aerial landing warning zone (if Skull-Reaper is leaping!)
+    // 2. Summon Sigils & Enemy Attack Telegraphs (Boss Leap/Sweep/Smash, Knight Lunge, Shadow, Caster)
     for (const e of state.enemies) {
-      if (e.isBoss && (e.aiState === 'leap_crouch' || e.aiState === 'leap_air')) {
-        const pulse = 0.5 + 0.5 * Math.sin(state.time * 18);
+      if (e.spawnTimer > 0) {
+        const st = 1 - e.spawnTimer / (e.maxSpawnTimer || 0.5);
+        const sr = (e.isBoss ? 46 : 24) * (0.55 + st * 0.55);
         ctx.save();
-        ctx.translate(e.leapTargetX, e.leapTargetY);
-        ctx.strokeStyle = `rgba(255, 38, 64, ${0.45 + pulse * 0.4})`;
-        ctx.fillStyle = 'rgba(220, 16, 38, 0.16)';
-        ctx.lineWidth = 2.5;
+        ctx.translate(e.x, e.y + 8);
+        ctx.strokeStyle = `rgba(255, 38, 68, ${0.85 * (1 - st * 0.35)})`;
+        ctx.fillStyle = `rgba(195, 14, 38, ${0.24 * (1 - st * 0.3)})`;
+        ctx.lineWidth = e.isBoss ? 3 : 2;
         ctx.beginPath();
-        ctx.arc(0, 0, 82, 0, TAU);
+        ctx.ellipse(0, 0, sr, sr * 0.55, 0, 0, TAU);
         ctx.fill();
         ctx.stroke();
         ctx.restore();
       }
-      // Elite Knight crimson lunge telegraph line
-      if (e.type === 'knight' && e.aiState === 'windup') {
+      if (e.isBoss && (e.aiState === 'leap_crouch' || e.aiState === 'leap_air')) {
+        const pulse = 0.5 + 0.5 * Math.sin(state.time * 18);
+        const airT = e.aiState === 'leap_air' ? clamp(1 - e.aiTimer / (e.leapDuration || 0.65), 0, 1) : 0;
+        const innerR = e.aiState === 'leap_air' ? lerp(14, 82, airT) : 14 + pulse * 10;
+        const ringCol = e.parryable
+          ? 'rgba(125, 244, 255, 0.9)'
+          : `rgba(255, 38, 64, ${0.48 + pulse * 0.4})`;
         ctx.save();
-        ctx.strokeStyle = e.parryable ? 'rgba(125, 244, 255, 0.7)' : 'rgba(255, 38, 64, 0.42)';
+        ctx.translate(e.leapTargetX, e.leapTargetY);
+        ctx.strokeStyle = ringCol;
+        ctx.fillStyle = e.parryable ? 'rgba(125, 244, 255, 0.14)' : 'rgba(220, 16, 38, 0.16)';
+        ctx.lineWidth = e.parryable ? 3.2 : 2.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, 82, 0, TAU);
+        ctx.fill();
+        ctx.stroke();
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(0, 0, innerR, 0, TAU);
+        ctx.stroke();
+        ctx.restore();
+      } else if (e.isBoss && e.aiState === 'sweep_windup') {
+        ctx.save();
+        ctx.translate(e.x, e.y);
+        ctx.rotate(e.strikeAngle);
+        ctx.fillStyle = e.parryable ? 'rgba(125, 244, 255, 0.15)' : 'rgba(238, 29, 54, 0.15)';
+        ctx.strokeStyle = e.parryable ? 'rgba(125, 244, 255, 0.8)' : 'rgba(255, 42, 68, 0.58)';
         ctx.lineWidth = e.parryable ? 3 : 2;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.arc(0, 0, 122, -0.78, 0.78);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      } else if (e.isBoss && e.aiState === 'smash_windup') {
+        const hx = e.x + Math.cos(e.strikeAngle) * 44;
+        const hy = e.y + Math.sin(e.strikeAngle) * 44;
+        ctx.save();
+        ctx.fillStyle = e.parryable ? 'rgba(125, 244, 255, 0.15)' : 'rgba(238, 29, 54, 0.16)';
+        ctx.strokeStyle = e.parryable ? 'rgba(125, 244, 255, 0.85)' : 'rgba(255, 42, 68, 0.62)';
+        ctx.lineWidth = e.parryable ? 3 : 2.2;
+        ctx.beginPath();
+        ctx.arc(hx, hy, 68, 0, TAU);
+        ctx.fill();
+        ctx.stroke();
+        ctx.setLineDash([10, 7]);
+        ctx.beginPath();
+        ctx.moveTo(hx, hy);
+        ctx.lineTo(hx + Math.cos(e.strikeAngle) * 210, hy + Math.sin(e.strikeAngle) * 210);
+        ctx.stroke();
+        ctx.restore();
+      } else if (e.type === 'knight' && e.aiState === 'windup') {
+        ctx.save();
+        ctx.strokeStyle = e.parryable ? 'rgba(125, 244, 255, 0.78)' : 'rgba(255, 38, 64, 0.45)';
+        ctx.lineWidth = e.parryable ? 3.2 : 2.2;
         ctx.setLineDash([8, 6]);
         ctx.beginPath();
         ctx.moveTo(e.x, e.y);
         ctx.lineTo(e.x + Math.cos(e.strikeAngle) * 210, e.y + Math.sin(e.strikeAngle) * 210);
+        ctx.stroke();
+        ctx.restore();
+      } else if (e.type === 'shadow' && e.aiState === 'windup') {
+        ctx.save();
+        ctx.translate(e.x, e.y);
+        ctx.rotate(e.strikeAngle);
+        ctx.strokeStyle = e.parryable ? 'rgba(125, 244, 255, 0.72)' : 'rgba(255, 48, 72, 0.42)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, 42, -0.65, 0.65);
+        ctx.stroke();
+        ctx.restore();
+      } else if (e.type === 'caster' && e.aiState === 'cast' && e.aiTimer < 0.35) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255, 58, 92, 0.35)';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([5, 6]);
+        ctx.beginPath();
+        ctx.moveTo(e.x, e.y);
+        ctx.lineTo(e.x + Math.cos(e.strikeAngle) * 180, e.y + Math.sin(e.strikeAngle) * 180);
         ctx.stroke();
         ctx.restore();
       }
@@ -2715,7 +3265,7 @@
       drawSpriteCentered(ai.spr, ai.x, ai.y - 6, ai.scale, ai.facing, 0, alpha);
     }
 
-    // 5. Depth-sorted Entities (Pillars, Player, Enemies)
+    // 5. Depth-sorted Entities
     const renderList = [];
     for (const pil of ARENA.pillars) {
       renderList.push({ sortY: pil.y + 8, kind: 'pillar', obj: pil });
@@ -2727,16 +3277,12 @@
     renderList.sort((a, b) => a.sortY - b.sortY);
 
     for (const item of renderList) {
-      if (item.kind === 'pillar') {
-        drawPillar(item.obj);
-      } else if (item.kind === 'player') {
-        drawPlayer();
-      } else {
-        drawEnemy(item.obj);
-      }
+      if (item.kind === 'pillar') drawPillar(item.obj);
+      else if (item.kind === 'player') drawPlayer();
+      else drawEnemy(item.obj);
     }
 
-    // 6. Extracted Crimson Crescent Slash Arcs (Additive glow!)
+    // 6. Extracted Crimson Crescent Slash Arcs
     if (atlas.loaded) {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
@@ -2749,7 +3295,6 @@
         const px = a.x + Math.cos(a.angle) * a.radius * 0.62;
         const py = a.y + Math.sin(a.angle) * a.radius * 0.62;
 
-        // Crisp procedural crimson glow backing + authentic spritesheet crescent!
         ctx.save();
         ctx.translate(a.x, a.y);
         ctx.rotate(a.angle);
@@ -2782,11 +3327,9 @@
       ctx.restore();
     }
 
-    // 7. Projectiles (Crimson Waves, Spellcaster Starburst Orbs, Boss Crescents & Comets)
+    // 7. Projectiles
     if (atlas.loaded) {
-      for (const p of state.projectiles) {
-        drawProjectile(p);
-      }
+      for (const p of state.projectiles) drawProjectile(p);
     }
 
     // 8. Particles & Ambient Embers
@@ -2823,7 +3366,7 @@
       ctx.save();
       ctx.translate(t.x, t.y - (t.z || 0));
       ctx.rotate(state.time * 1.4);
-      ctx.strokeStyle = t.parryable ? '#7df4ff' : 'rgba(255, 52, 76, 0.75)';
+      ctx.strokeStyle = t.parryable ? '#7df4ff' : 'rgba(255, 52, 76, 0.78)';
       ctx.lineWidth = 2;
       for (let q = 0; q < 4; q++) {
         const a0 = (q * Math.PI) / 2 + 0.22;
@@ -2836,20 +3379,18 @@
 
     ctx.restore();
 
-    // 11. Screen-Space 360° Custom Combat Reticle
-    if (state.mode === 'playing') {
+    // 11. Screen-Space 360° Custom Combat Reticle (Mouse Mode Only)
+    if (state.mode === 'playing' && input.mode === 'mouse') {
       drawReticle(input.mouseX, input.mouseY);
     }
   }
 
   function drawPillar(pil) {
-    // Shadow
     ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
     ctx.beginPath();
     ctx.ellipse(pil.x + 5, pil.y + 10, pil.r * 1.15, pil.r * 0.85, 0, 0, TAU);
     ctx.fill();
 
-    // Obsidian stone column
     const grad = ctx.createRadialGradient(pil.x - 8, pil.y - 10, 4, pil.x, pil.y, pil.r);
     grad.addColorStop(0, '#362b3b');
     grad.addColorStop(0.7, '#1d1622');
@@ -2863,7 +3404,6 @@
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    // Flickering crimson brazier core atop pillar
     const flick = 0.75 + 0.25 * Math.sin(state.time * 11 + pil.x);
     const glow = ctx.createRadialGradient(pil.x, pil.y - 4, 1, pil.x, pil.y - 4, 24 * flick);
     glow.addColorStop(0, 'rgba(255, 195, 140, 0.92)');
@@ -2878,47 +3418,60 @@
   function drawPlayer() {
     if (!atlas.loaded) return;
 
-    // Ground shadow + clear player presence ring
     ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
     ctx.beginPath();
     ctx.ellipse(player.x, player.y + 13, 18, 9, 0, 0, TAU);
     ctx.fill();
 
-    ctx.strokeStyle = player.empowered
-      ? 'rgba(125, 244, 255, 0.8)'
-      : player.parryTimer > 0
-      ? 'rgba(170, 250, 255, 0.9)'
-      : 'rgba(238, 29, 54, 0.55)';
-    ctx.lineWidth = player.empowered || player.parryTimer > 0 ? 2.5 : 1.6;
+    // Parry timing ring alert directly around player in Laptop/Touch modes!
+    const ringCol =
+      player.parryTimer > 0
+        ? 'rgba(170, 250, 255, 0.95)'
+        : state.parryAlertActive && input.mode !== 'mouse'
+        ? 'rgba(125, 244, 255, 0.85)'
+        : player.empowered
+        ? 'rgba(125, 244, 255, 0.8)'
+        : 'rgba(238, 29, 54, 0.58)';
+
+    ctx.strokeStyle = ringCol;
+    ctx.lineWidth = player.empowered || player.parryTimer > 0 || state.parryAlertActive ? 2.6 : 1.7;
     ctx.beginPath();
     ctx.ellipse(player.x, player.y + 12, 20, 10, 0, 0, TAU);
     ctx.stroke();
 
-    // 360° Directional Aim Chevron & Cursed Blade alignment
-    const aimX = player.x + Math.cos(player.aimAngle) * 26;
-    const aimY = player.y + Math.sin(player.aimAngle) * 26;
+    // Enhanced directional aim arc for Laptop Keyboard & Mobile Touch modes
+    if (input.mode !== 'mouse') {
+      ctx.save();
+      ctx.translate(player.x, player.y + 2);
+      ctx.rotate(player.aimAngle);
+      ctx.strokeStyle = player.empowered ? 'rgba(125, 244, 255, 0.55)' : 'rgba(255, 48, 74, 0.42)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 34, -0.45, 0.45);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    const aimX = player.x + Math.cos(player.aimAngle) * 28;
+    const aimY = player.y + Math.sin(player.aimAngle) * 28;
     ctx.save();
     ctx.translate(aimX, aimY);
     ctx.rotate(player.aimAngle);
     ctx.fillStyle = player.empowered ? '#7df4ff' : '#ff2e4c';
     ctx.beginPath();
-    ctx.moveTo(7, 0);
-    ctx.lineTo(-4, -4.5);
+    ctx.moveTo(8, 0);
+    ctx.lineTo(-4, -4.8);
     ctx.lineTo(-1.5, 0);
-    ctx.lineTo(-4, 4.5);
+    ctx.lineTo(-4, 4.8);
     ctx.closePath();
     ctx.fill();
     ctx.restore();
 
-    // Pick extracted player animation frame
     let group = 'player_idle';
     let idx = Math.floor(player.animTime * 6) % 4;
+    const { mag } = getMovementVector();
 
-    const moving =
-      input.keys.KeyW || input.keys.KeyA || input.keys.KeyS || input.keys.KeyD ||
-      input.keys.ArrowUp || input.keys.ArrowLeft || input.keys.ArrowDown || input.keys.ArrowRight;
-
-    if (player.dashTimer > 0 || player.comboStage === 4 && player.attackState === 'active') {
+    if (player.dashTimer > 0 || (player.comboStage === 4 && player.attackState === 'active')) {
       group = 'player_dash';
       idx = Math.floor(player.animTime * 18) % atlas.frames.player_dash.length;
     } else if (player.attackState === 'blood_sweep') {
@@ -2928,7 +3481,7 @@
       group = player.comboStage === 2 ? 'player_slash2' : player.comboStage === 3 ? 'player_slash3' : 'player_slash1';
       const arr = atlas.frames[group];
       idx = player.attackState === 'windup' ? 0 : Math.min(arr.length - 1, 1 + (Math.floor(player.animTime * 20) % (arr.length - 1)));
-    } else if (moving) {
+    } else if (mag > 0.1) {
       group = 'player_run';
       idx = Math.floor(player.animTime * 12) % atlas.frames.player_run.length;
     }
@@ -2943,7 +3496,6 @@
     const alpha = player.iframes > 0 && player.dashTimer <= 0 && Math.floor(state.time * 24) % 2 === 0 ? 0.65 : 1;
     drawSpriteCentered(spr, player.x, player.y - 8, 1.58, player.facing, 0, alpha);
 
-    // Drawn Cursed Crimson Katana along 360° aim angle (or raised cyan barrier during Parry!)
     ctx.save();
     ctx.translate(player.x, player.y - 4);
     if (player.parryTimer > 0) {
@@ -2970,7 +3522,6 @@
   function drawEnemy(e) {
     if (!atlas.loaded) return;
 
-    // Ground shadow
     const shadowScale = e.isBoss ? clamp(1 - (e.z || 0) / 220, 0.45, 1) : 1;
     ctx.fillStyle = 'rgba(0, 0, 0, 0.52)';
     ctx.beginPath();
@@ -2987,13 +3538,11 @@
 
     const drawY = e.y - (e.isBoss ? 14 : 7) - (e.z || 0);
 
-    // Caster chanting crimson ritual circle underneath
     if (e.type === 'caster' && e.aiState === 'cast') {
       const ringSpr = atlas.frames.vfx_blood[2 + (Math.floor(state.time * 10) % 2)];
       drawSpriteCentered(ringSpr, e.x, e.y + 8, 2.8, 1, 0, 0.85);
     }
 
-    // Choose sprite group & frame
     let group, idx, scale;
     if (e.isBoss) {
       scale = 1.28;
@@ -3019,9 +3568,9 @@
 
     idx = clamp(idx, 0, atlas.frames[group].length - 1);
     const spr = e.hurtFlash > 0 ? atlas.tinted[group].white[idx] : atlas.frames[group][idx];
-    drawSpriteCentered(spr, e.x, drawY, scale, e.facing, 0, 1);
+    const spawnAlpha = e.spawnTimer > 0 ? clamp(1 - e.spawnTimer / (e.maxSpawnTimer || 0.5), 0.18, 1) : 1;
+    drawSpriteCentered(spr, e.x, drawY, scale * (e.spawnTimer > 0 ? 0.85 + 0.15 * spawnAlpha : 1), e.facing, 0, spawnAlpha);
 
-    // Parryable attack glint flash (clear cyan/crimson warning star before strike!)
     if (e.parryable) {
       const gx = e.x + e.facing * (e.isBoss ? 22 : 11);
       const gy = drawY - (e.isBoss ? 18 : 10);
@@ -3043,7 +3592,6 @@
       ctx.restore();
     }
 
-    // Stagger indicator above stunned foes
     if (e.aiState === 'stagger') {
       ctx.save();
       ctx.translate(e.x, drawY - (e.isBoss ? 48 : 26));
@@ -3055,7 +3603,6 @@
       ctx.restore();
     }
 
-    // Mini health bar for damaged non-boss enemies
     if (!e.isBoss && e.hp < e.maxHp) {
       const bw = e.type === 'knight' ? 36 : 26;
       const bx = e.x - bw * 0.5;
@@ -3115,7 +3662,6 @@
     ctx.arc(0, 0, r, 0, TAU);
     ctx.stroke();
 
-    // Crosshair ticks
     const tickIn = r - 4;
     const tickOut = r + 6;
     ctx.beginPath();
@@ -3125,7 +3671,6 @@
     ctx.moveTo(0, tickIn);   ctx.lineTo(0, tickOut);
     ctx.stroke();
 
-    // Center dot
     ctx.fillStyle = col;
     ctx.beginPath();
     ctx.arc(0, 0, 2.2, 0, TAU);
@@ -3135,12 +3680,11 @@
       ctx.font = '800 10px "Inter", sans-serif';
       ctx.textAlign = 'center';
       ctx.fillStyle = '#9ef8ff';
-      ctx.fillText('RMB PARRY', 0, r + 16);
+      ctx.fillText('RMB / K PARRY', 0, r + 16);
     }
     ctx.restore();
   }
 
-  // Title screen animated sprite previews
   function renderTitlePreviews() {
     if (!atlas.loaded || state.mode !== 'title') return;
     const t = performance.now() * 0.001;
@@ -3175,48 +3719,86 @@
   }
 
   // --------------------------------------------------------------------------
-  // 15. INPUT EVENTS & LOOP
+  // 16. KEYBOARD, MOUSE & MOBILE MULTI-TOUCH EVENT HANDLERS
   // --------------------------------------------------------------------------
   function resize() {
     canvas.width = window.innerWidth;
     canvas.height = window.innerHeight;
+    state.viewScale = computeViewScale();
   }
   window.addEventListener('resize', resize);
   resize();
 
+  function isTextInputFocused() {
+    const el = document.activeElement;
+    return Boolean(el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA'));
+  }
+
   window.addEventListener('keydown', (e) => {
+    if (isTextInputFocused()) {
+      if (e.code === 'Escape') document.activeElement.blur();
+      return;
+    }
+
     input.keys[e.code] = true;
+
+    // Laptop combat keys switch cleanly into trackpad-free Keyboard Mode!
+    const isLaptopSlash =
+      e.code === 'KeyJ' || e.code === 'KeyZ' || e.code === 'Enter' ||
+      e.code === 'ArrowUp' || e.code === 'ArrowDown' || e.code === 'ArrowLeft' || e.code === 'ArrowRight';
+    const isLaptopParry =
+      e.code === 'KeyK' || e.code === 'KeyX' || e.code === 'Semicolon' ||
+      e.code === 'Slash' || e.code === 'ShiftRight';
+    const isLaptopSweep =
+      e.code === 'KeyL' || e.code === 'KeyU' || e.code === 'KeyC' ||
+      e.code === 'KeyQ' || e.code === 'ShiftLeft';
+
+    if (isLaptopSlash || isLaptopParry || (input.mode === 'touch' && (e.code === 'KeyW' || e.code === 'KeyA' || e.code === 'KeyS' || e.code === 'KeyD'))) {
+      setInputMode('keyboard');
+    }
 
     if (e.code === 'Space') {
       e.preventDefault();
-      if (state.mode === 'title' && atlas.loaded) {
-        startNewRun(false);
+      if (state.mode === 'title' && atlas.loaded && ui.leaderboardScreen.classList.contains('hidden')) {
+        startNewRun(false, false);
       } else if (state.mode === 'playing') {
-        input.dashQueued = 0.2;
+        input.dashQueued = 0.22;
       }
-    } else if (e.code === 'KeyQ' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
-      if (state.mode === 'playing') {
+    } else if (isLaptopSlash) {
+      e.preventDefault();
+      if (state.mode === 'title' && e.code === 'Enter' && atlas.loaded && ui.leaderboardScreen.classList.contains('hidden')) {
+        startNewRun(false, false);
+      } else if (state.mode === 'playing' && !e.repeat) {
+        input.lmbQueued = 0.22;
+        input.freshSlashQueued = 0.22;
+      }
+    } else if (isLaptopParry) {
+      e.preventDefault();
+      if (state.mode === 'playing' && !e.repeat) {
+        input.rmbQueued = 0.22;
+      }
+    } else if (isLaptopSweep) {
+      if (state.mode === 'playing' && !e.repeat) {
         e.preventDefault();
         input.specialQueued = 0.22;
       }
-    } else if (e.code === 'Escape') {
-      if (state.mode === 'playing') {
+    } else if (e.code === 'Escape' || e.code === 'KeyP') {
+      if (e.code === 'Escape' && !ui.leaderboardScreen.classList.contains('hidden')) {
+        closeLeaderboardModal();
+      } else if (ui.leaderboardScreen.classList.contains('hidden') && state.mode === 'playing') {
         state.mode = 'paused';
-        canvas.classList.remove('combat-cursor');
+        resetTouchInputs();
+        syncControlOverlays();
         ui.pauseScreen.classList.remove('hidden');
-      } else if (state.mode === 'paused') {
+      } else if (ui.leaderboardScreen.classList.contains('hidden') && state.mode === 'paused') {
         state.mode = 'playing';
-        canvas.classList.add('combat-cursor');
+        syncControlOverlays();
         ui.pauseScreen.classList.add('hidden');
       }
     } else if (e.code === 'KeyR') {
-      if (state.mode === 'gameover' || state.mode === 'victory') {
-        startNewRun(false);
+      if ((state.mode === 'gameover' || state.mode === 'victory') && ui.leaderboardScreen.classList.contains('hidden')) {
+        startNewRun(false, false);
       }
-    } else if (e.code === 'KeyJ') {
-      if (state.mode === 'playing') input.lmbQueued = 0.22;
-    } else if (e.code === 'KeyK') {
-      if (state.mode === 'playing') input.rmbQueued = 0.22;
     } else if (e.code === 'KeyM') {
       toggleMute();
     }
@@ -3228,63 +3810,277 @@
 
   window.addEventListener('blur', () => {
     for (const k of Object.keys(input.keys)) input.keys[k] = false;
+    input.slashHeld = false;
+    resetTouchInputs();
   });
 
   canvas.addEventListener('mousemove', (e) => {
+    const moved = Math.hypot(e.clientX - input.mouseX, e.clientY - input.mouseY);
     input.mouseX = e.clientX;
     input.mouseY = e.clientY;
+    if (moved > 5 && input.joyId === null) {
+      setInputMode('mouse');
+    }
   });
 
   canvas.addEventListener('mousedown', (e) => {
+    if (input.mode === 'touch') return;
+    setInputMode('mouse');
     input.mouseX = e.clientX;
     input.mouseY = e.clientY;
     if (state.mode !== 'playing') return;
     if (e.button === 0) {
+      input.slashHeld = true;
       input.lmbQueued = 0.22;
+      input.freshSlashQueued = 0.22;
     } else if (e.button === 2) {
       input.rmbQueued = 0.22;
     }
   });
 
-  window.addEventListener('contextmenu', (e) => {
-    e.preventDefault();
+  window.addEventListener('mouseup', (e) => {
+    if (e.button === 0) input.slashHeld = false;
   });
 
+  window.addEventListener('contextmenu', (e) => {
+    if (e.target === canvas || state.mode === 'playing') {
+      e.preventDefault();
+    }
+  });
+
+  // Mobile Multi-Touch Virtual Joystick & Action Buttons
+  function resetTouchInputs() {
+    input.joyId = null;
+    input.joyDX = 0;
+    input.joyDY = 0;
+    input.joyMag = 0;
+    input.slashTouchId = null;
+    input.slashDragAngle = null;
+    ui.touchJoyBase.classList.remove('active');
+    ui.touchJoyBase.style.left = '';
+    ui.touchJoyBase.style.top = '';
+    ui.touchJoyBase.style.bottom = '';
+    ui.touchJoyKnob.style.transform = 'translate(0px, 0px)';
+    ui.touchSlash.classList.remove('pressed');
+    ui.touchParry.classList.remove('pressed');
+    ui.touchDash.classList.remove('pressed');
+    ui.touchSweep.classList.remove('pressed');
+  }
+
+  window.addEventListener(
+    'touchstart',
+    () => {
+      if (input.mode !== 'touch') setInputMode('touch');
+      sfx.ensure();
+    },
+    { passive: true }
+  );
+
+  const MAX_JOY_RADIUS = 46;
+
+  ui.touchJoyZone.addEventListener(
+    'touchstart',
+    (e) => {
+      e.preventDefault();
+      setInputMode('touch');
+      if (input.joyId !== null) return;
+      const t = e.changedTouches[0];
+      input.joyId = t.identifier;
+      const bx = clamp(t.clientX, 72, window.innerWidth * 0.44);
+      const by = clamp(t.clientY, 130, window.innerHeight - 72);
+      input.joyOriginX = bx;
+      input.joyOriginY = by;
+
+      ui.touchJoyBase.classList.add('active');
+      ui.touchJoyBase.style.left = `${bx - 59}px`;
+      ui.touchJoyBase.style.top = `${by - 59}px`;
+      ui.touchJoyBase.style.bottom = 'auto';
+      ui.touchJoyKnob.style.transform = 'translate(0px, 0px)';
+    },
+    { passive: false }
+  );
+
+  ui.touchJoyZone.addEventListener(
+    'touchmove',
+    (e) => {
+      e.preventDefault();
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        if (t.identifier === input.joyId) {
+          const dx = t.clientX - input.joyOriginX;
+          const dy = t.clientY - input.joyOriginY;
+          const dist = Math.hypot(dx, dy);
+          const clamped = Math.min(dist, MAX_JOY_RADIUS);
+          const ang = Math.atan2(dy, dx);
+          const kx = Math.cos(ang) * clamped;
+          const ky = Math.sin(ang) * clamped;
+
+          ui.touchJoyKnob.style.transform = `translate(${kx.toFixed(1)}px, ${ky.toFixed(1)}px)`;
+
+          const norm = clamped / MAX_JOY_RADIUS;
+          if (norm < 0.12) {
+            input.joyDX = 0;
+            input.joyDY = 0;
+            input.joyMag = 0;
+          } else {
+            input.joyDX = Math.cos(ang) * norm;
+            input.joyDY = Math.sin(ang) * norm;
+            input.joyMag = norm;
+          }
+        }
+      }
+    },
+    { passive: false }
+  );
+
+  const endJoyTouch = (e) => {
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      if (e.changedTouches[i].identifier === input.joyId) {
+        input.joyId = null;
+        input.joyDX = 0;
+        input.joyDY = 0;
+        input.joyMag = 0;
+        ui.touchJoyBase.classList.remove('active');
+        ui.touchJoyBase.style.left = '';
+        ui.touchJoyBase.style.top = '';
+        ui.touchJoyBase.style.bottom = '';
+        ui.touchJoyKnob.style.transform = 'translate(0px, 0px)';
+      }
+    }
+  };
+  ui.touchJoyZone.addEventListener('touchend', endJoyTouch);
+  ui.touchJoyZone.addEventListener('touchcancel', endJoyTouch);
+
+  // Touch Action Buttons
+  ui.touchSlash.addEventListener(
+    'touchstart',
+    (e) => {
+      e.preventDefault();
+      setInputMode('touch');
+      const t = e.changedTouches[0];
+      input.slashTouchId = t.identifier;
+      input.slashOriginX = t.clientX;
+      input.slashOriginY = t.clientY;
+      input.slashDragAngle = null;
+      ui.touchSlash.classList.add('pressed');
+      if (state.mode === 'playing') {
+        input.lmbQueued = 0.24;
+        input.freshSlashQueued = 0.24;
+      }
+    },
+    { passive: false }
+  );
+
+  ui.touchSlash.addEventListener(
+    'touchmove',
+    (e) => {
+      e.preventDefault();
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        if (t.identifier === input.slashTouchId) {
+          const dx = t.clientX - input.slashOriginX;
+          const dy = t.clientY - input.slashOriginY;
+          if (Math.hypot(dx, dy) > 16) {
+            input.slashDragAngle = Math.atan2(dy, dx);
+          }
+        }
+      }
+    },
+    { passive: false }
+  );
+
+  const endSlashTouch = (e) => {
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      if (e.changedTouches[i].identifier === input.slashTouchId) {
+        input.slashTouchId = null;
+        input.slashDragAngle = null;
+        ui.touchSlash.classList.remove('pressed');
+      }
+    }
+  };
+  ui.touchSlash.addEventListener('touchend', endSlashTouch);
+  ui.touchSlash.addEventListener('touchcancel', endSlashTouch);
+
+  function bindInstantTouchButton(btn, queueProp) {
+    btn.addEventListener(
+      'touchstart',
+      (e) => {
+        e.preventDefault();
+        setInputMode('touch');
+        btn.classList.add('pressed');
+        if (state.mode === 'playing') input[queueProp] = 0.24;
+      },
+      { passive: false }
+    );
+    const release = () => btn.classList.remove('pressed');
+    btn.addEventListener('touchend', release);
+    btn.addEventListener('touchcancel', release);
+  }
+
+  bindInstantTouchButton(ui.touchParry, 'rmbQueued');
+  bindInstantTouchButton(ui.touchDash, 'dashQueued');
+  bindInstantTouchButton(ui.touchSweep, 'specialQueued');
+
+  // UI Buttons
   function toggleMute() {
     sfx.muted = !sfx.muted;
     ui.btnMute.textContent = sfx.muted ? 'SFX: OFF' : 'SFX: ON';
   }
 
   ui.btnStart.addEventListener('click', () => {
-    if (atlas.loaded) startNewRun(false);
+    if (atlas.loaded) startNewRun(false, false);
   });
+  ui.btnOpenLeaderboard.addEventListener('click', () => openLeaderboardModal(ui.titleScreen));
+  ui.btnPauseLeaderboard.addEventListener('click', () => openLeaderboardModal(ui.pauseScreen));
+  ui.btnEndLeaderboard.addEventListener('click', () => openLeaderboardModal(ui.endScreen));
+  ui.btnRefreshLb.addEventListener('click', () => loadLeaderboard());
+  ui.btnCloseLb.addEventListener('click', () => closeLeaderboardModal());
+  ui.submitScoreForm.addEventListener('submit', submitRunToLeaderboard);
+
   ui.btnResume.addEventListener('click', () => {
     if (state.mode === 'paused') {
       state.mode = 'playing';
-      canvas.classList.add('combat-cursor');
+      syncControlOverlays();
       ui.pauseScreen.classList.add('hidden');
     }
   });
-  ui.btnRestartPause.addEventListener('click', () => startNewRun(false));
-  ui.btnRetry.addEventListener('click', () => startNewRun(false));
-  ui.btnEndless.addEventListener('click', () => startNewRun(true));
+  ui.btnRestartPause.addEventListener('click', () => startNewRun(false, false));
+  if (ui.btnPauseTitle) {
+    ui.btnPauseTitle.addEventListener('click', () => {
+      state.mode = 'title';
+      resetTouchInputs();
+      syncControlOverlays();
+      ui.pauseScreen.classList.add('hidden');
+      ui.hud.classList.add('hidden');
+      ui.controlsStrip.classList.add('hidden');
+      ui.bossHud.classList.add('hidden');
+      ui.waveBanner.classList.add('hidden');
+      ui.parryPrompt.classList.add('hidden');
+      ui.titleScreen.classList.remove('hidden');
+    });
+  }
+  ui.btnRetry.addEventListener('click', () => startNewRun(false, false));
+  ui.btnEndless.addEventListener('click', () => startNewRun(true, state.debugRun));
   ui.btnMute.addEventListener('click', toggleMute);
   ui.btnPause.addEventListener('click', () => {
     if (state.mode === 'playing') {
       state.mode = 'paused';
-      canvas.classList.remove('combat-cursor');
+      resetTouchInputs();
+      syncControlOverlays();
       ui.pauseScreen.classList.remove('hidden');
     }
   });
 
-  // Expose lightweight debug hook for automated browser inspection
+  // Expose debug helper
   window.__BLOOD_CRESCENT__ = {
     state,
     player,
+    input,
     atlas,
+    setInputMode,
     jumpToBossWave() {
       if (!atlas.loaded) return;
-      if (state.mode !== 'playing') startNewRun(false);
+      startNewRun(false, true);
       state.enemies = [];
       state.projectiles = [];
       state.waveIndex = 4;
@@ -3293,17 +4089,20 @@
     }
   };
 
-  // Boot & fixed-capped animation loop
+  // Boot
   paintBaseArenaFloor();
   initAmbientEmbers();
+  syncControlOverlays();
 
   atlas
     .load('assets/spritesheet.jpg')
     .then(() => {
       ui.btnStart.disabled = false;
-      ui.btnStart.textContent = 'ENTER THE ARENA [SPACE / CLICK]';
-      if (window.location.hash === '#boss') {
+      ui.btnStart.textContent = 'ENTER THE ARENA';
+      if (window.location.hash.includes('boss')) {
         window.__BLOOD_CRESCENT__.jumpToBossWave();
+      } else if (window.location.hash.includes('leaderboard')) {
+        openLeaderboardModal(ui.titleScreen);
       }
     })
     .catch((err) => {

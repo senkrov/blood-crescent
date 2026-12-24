@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   deploy:
-    name: Verify & Deploy Static Assets Worker
+    name: Verify & Deploy Worker + D1
     runs-on: ubuntu-latest
     steps:
       - name: Clone SHA-256 repository
@@ -25,6 +25,7 @@ jobs:
 
       - name: Verify JS syntax
         run: |
+          node --check worker.js
           node --check public/game.js
 
       - name: Deploy to Cloudflare Workers

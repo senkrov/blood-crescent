@@ -1,26 +1,23 @@
 # Blood Crescent (`bc.senkrov.com`)
 
-**Blood Crescent** is a fast-paced, zero-dependency 2D top-down dark fantasy combat arena designed for Mouse & Keyboard play, deployed at [bc.senkrov.com](https://bc.senkrov.com) on Cloudflare Workers Static Assets.
+**Blood Crescent** is a fast-paced, zero-dependency 2D top-down dark fantasy combat arena deployed at [bc.senkrov.com](https://bc.senkrov.com) on Cloudflare Workers Static Assets + Cloudflare D1 (`blood-crescent-db`).
 
-Control a cursed dark swordsman fighting through waves of rushing shadow infantry, lunging elite blood-knights, cultist spellcasters, and **The Skull-Reaper** (Wave 5 Boss), wielding crimson crescent slashes, dash-thrusts, parries, and 360° blood blade storms.
+Control a cursed dark swordsman fighting through waves of rushing shadow infantry, lunging elite blood-knights, cultist spellcasters, and **The Skull-Reaper** (Wave 5 Boss), playing seamlessly on **Laptop Keyboard (no trackpad)**, **Mouse & Keyboard**, or **Mobile & Tablet Touchscreen**, and inscribe your high scores in the global **Hall of Blood** leaderboard.
 
 ## Architecture
 
-- **Zero-Dependency Runtime (`public/`)** — Vanilla HTML5 Canvas, CSS, procedural Web Audio SFX synthesizer, and an offscreen canvas sprite extractor (`Euclidean dark chroma-keying + border flood-strip + EPX 2x pixel-art upscaler`) slicing animations and VFX directly from `public/assets/spritesheet.jpg`.
-- **Static Edge Hosting (`wrangler.jsonc`)** — Served directly from Cloudflare Workers Static Assets (`./public`) with strict security headers (`public/_headers`) and zero Worker compute overhead.
+- **Zero-Dependency Runtime (`public/`)** — Vanilla HTML5 Canvas, CSS, procedural Web Audio SFX synthesizer, offscreen sprite extractor (`Euclidean dark chroma-keying + border flood-strip + EPX 2x pixel-art upscaler`), smart melee/parry target-assist, and multi-touch virtual twin-pad controls.
+- **Cloudflare Workers + D1 Leaderboard (`worker.js`, `migrations/0001_init.sql`, `wrangler.jsonc`)** — Static game assets serve directly from the edge (`assets.run_worker_first: ["/api/*"]`), while `/api/leaderboard` reads and records validated run scores in Cloudflare D1 (`blood-crescent-db`).
 
 ## Controls
 
-| Input | Action |
-| --- | --- |
-| `W` `A` `S` `D` / Arrows | Omnidirectional movement (360° Mouse Cursor Aiming) |
-| `Left-Click` (`J`) | 3-Stage Slash Combo (Cut → Crimson Crescent Arc → Heavy Lunging Cleave) |
-| `Right-Click` (`K`) | Parry / Deflect (Staggers foes, reflects orbs, refills Dash, empowers **Crimson Wave**) |
-| `Space` | Phantom Dash with i-frames & crimson after-images (`LMB` during dash for **Dash-Thrust**) |
-| `Q` or `Shift` | **Blood Sweep** (`50%` Blood meter — 360° crimson blade storm) |
-| `Esc` / `M` / `R` | Pause / Toggle SFX Mute / Quick Retry |
+| Mode | Move & Dash | Slash / Combo | Parry / Deflect | Blood Sweep (`50%`) |
+| --- | --- | --- | --- | --- |
+| **Laptop Keyboard** *(no trackpad)* | `WASD` + `Space` | `J` / `Enter` / `Z` or `↑ ↓ ← →` 8-way slash | `K` / `;` / `X` / `Right-Shift` | `L` / `Q` / `Left-Shift` |
+| **Mouse & Keyboard** | `WASD` + `Space` (360° cursor aim) | `Left-Click` | `Right-Click` | `Q` or `Shift` |
+| **Mobile / Tablet Touch** | Left floating analog thumbstick + `DASH` | `SLASH` (tap/hold combo, drag to 360° aim) | `PARRY` (pulses cyan on incoming strike) | `SWEEP` |
 
-Append `#boss` to the URL (for example, `https://bc.senkrov.com/#boss`) to jump straight into the Wave 5 **Skull-Reaper** boss encounter for testing.
+Append `#boss` to the URL (for example, `https://bc.senkrov.com/#boss`) to jump straight into the Wave 5 **Skull-Reaper** boss encounter for practice (leaderboard submission is disabled on `#boss` runs).
 
 ## Tailscale Dev Preview (`oside-omarchy`)
 
@@ -35,7 +32,7 @@ wrangler dev --ip 100.105.199.120 --port 8788
 Production deployments run automatically via GitHub Actions (`.github/workflows/deploy.yml`, `cloudflare/wrangler-action@v4`) on push to `master`.
 
 ```bash
-node --check public/game.js && wrangler deploy --dry-run
+node --check worker.js && node --check public/game.js && wrangler deploy --dry-run
 ```
 
 Every commit message must end with an exact `Model: <exact model name>` trailer.

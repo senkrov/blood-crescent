@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#08060a" />
   <meta name="color-scheme" content="dark" />
   <meta name="description" content="Blood Crescent — 2D top-down dark fantasy combat arena." />
@@ -35,7 +35,7 @@
         <div class="bar-group">
           <div class="bar-label">
             <span>BLOOD METER</span>
-            <span id="blood-ready-badge" class="badge-hidden">SWEEP READY [Q / SHIFT]</span>
+            <span id="blood-ready-badge" class="badge-hidden">SWEEP READY</span>
             <span id="blood-text">0%</span>
           </div>
           <div class="bar-track blood-track">
@@ -45,13 +45,13 @@
         </div>
 
         <div class="stamina-row">
-          <span class="stamina-label">DASH [SPACE]</span>
+          <span class="stamina-label">DASH</span>
           <div id="dash-pips" class="dash-pips">
             <div class="dash-pip"><div class="dash-pip-fill"></div></div>
             <div class="dash-pip"><div class="dash-pip-fill"></div></div>
             <div class="dash-pip"><div class="dash-pip-fill"></div></div>
           </div>
-          <span id="empowered-badge" class="empowered-badge hidden">CRIMSON WAVE READY [LMB]</span>
+          <span id="empowered-badge" class="empowered-badge hidden">WAVE ARMED</span>
         </div>
       </div>
 
@@ -70,15 +70,15 @@
           <div id="score-val" class="score-val">0</div>
         </div>
         <div id="combo-box" class="combo-box">
-          <div id="combo-mult" class="combo-mult">x1</div>
-          <div class="combo-sub">COMBO</div>
+          <div id="combo-mult" class="combo-mult">0</div>
+          <div id="combo-sub" class="combo-sub">1.00x SCORE</div>
           <div class="combo-timer-track">
             <div id="combo-timer-fill" class="combo-timer-fill"></div>
           </div>
         </div>
         <div class="hud-controls-mini">
-          <button id="btn-mute" class="icon-btn" title="Toggle Audio [M]">SFX: ON</button>
-          <button id="btn-pause" class="icon-btn" title="Pause [ESC]">PAUSE</button>
+          <button id="btn-mute" class="icon-btn" type="button" title="Toggle Audio [M]">SFX: ON</button>
+          <button id="btn-pause" class="icon-btn" type="button" title="Pause [P / ESC]">PAUSE</button>
         </div>
       </div>
     </header>
@@ -103,13 +103,46 @@
       </div>
     </div>
 
-    <!-- Bottom Quick Controls Bar -->
+    <!-- Mobile / Tablet Multi-Touch Controls -->
+    <div id="touch-controls" class="touch-controls hidden" aria-label="Touch combat controls">
+      <div id="touch-joy-zone" class="touch-joy-zone">
+        <div id="touch-joy-base" class="touch-joy-base">
+          <div id="touch-joy-knob" class="touch-joy-knob"></div>
+        </div>
+      </div>
+
+      <div class="touch-actions">
+        <button id="touch-sweep" class="touch-btn touch-sweep" type="button" aria-label="Blood Sweep Special">
+          <span id="touch-sweep-fill" class="touch-btn-fill"></span>
+          <span class="touch-btn-title">SWEEP</span>
+          <span id="touch-sweep-sub" class="touch-btn-sub">50%</span>
+        </button>
+
+        <button id="touch-parry" class="touch-btn touch-parry" type="button" aria-label="Parry and Deflect">
+          <span class="touch-btn-title">PARRY</span>
+          <span class="touch-btn-sub">DEFLECT</span>
+        </button>
+
+        <button id="touch-dash" class="touch-btn touch-dash" type="button" aria-label="Phantom Dash">
+          <span class="touch-btn-title">DASH</span>
+          <span id="touch-dash-sub" class="touch-btn-sub">3 PIPS</span>
+        </button>
+
+        <button id="touch-slash" class="touch-btn touch-slash" type="button" aria-label="Crimson Slash Combo">
+          <span id="touch-slash-title" class="touch-btn-title">SLASH</span>
+          <span id="touch-slash-sub" class="touch-btn-sub">COMBO</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Bottom Quick Controls Bar (Desktop / Laptop) -->
     <footer id="controls-strip" class="controls-strip hidden">
       <span><kbd>WASD</kbd> Move</span>
-      <span><kbd>SPACE</kbd> Dash (i-frames)</span>
-      <span><kbd>LMB</kbd> 3-Slash Combo / Dash-Thrust</span>
-      <span><kbd>RMB</kbd> Parry / Deflect</span>
-      <span><kbd>Q</kbd> / <kbd>SHIFT</kbd> 360° Blood Sweep</span>
+      <span><kbd>SPACE</kbd> Dash</span>
+      <span><kbd>J</kbd> / <kbd>ARROWS</kbd> / <kbd>LMB</kbd> Slash</span>
+      <span><kbd>K</kbd> / <kbd>RMB</kbd> Parry (+HP)</span>
+      <span><kbd>L</kbd> / <kbd>Q</kbd> / <kbd>SHIFT</kbd> Blood Sweep (+HP)</span>
+      <span><kbd>P</kbd> Pause</span>
     </footer>
 
     <!-- Title / Start Overlay -->
@@ -119,7 +152,9 @@
         <h1 class="game-title">BLOOD CRESCENT</h1>
         <p class="game-subtitle">
           Wield a cursed crimson blade against relentless waves of dark infantry, lunging blood-knights,
-          cultist phantoms, and the Skull-Reaper. Master timing, parries, and blood-fueled blade storms.
+          cultist phantoms, and the Skull-Reaper. <strong>Perfect Parries</strong> and <strong>Blood Sweeps</strong>
+          siphon Vitality in battle. Play seamlessly with <strong>Laptop Keyboard</strong>,
+          <strong>Mouse &amp; Keyboard</strong>, or <strong>Mobile Touch</strong>.
         </p>
 
         <div class="sprite-preview-row">
@@ -130,29 +165,38 @@
 
         <div class="controls-grid">
           <div class="ctrl-item">
-            <div class="ctrl-keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></div>
-            <div class="ctrl-desc"><strong>Omnidirectional Strafe</strong><span>360° Mouse Cursor Aiming</span></div>
+            <div class="ctrl-keys"><kbd>WASD</kbd> + <kbd>J</kbd><kbd>K</kbd><kbd>L</kbd></div>
+            <div class="ctrl-desc">
+              <strong>Laptop Keyboard (No Trackpad)</strong>
+              <span><kbd>J</kbd> or <kbd>↑↓←→</kbd> Slash • <kbd>K</kbd> Parry • <kbd>L</kbd>/<kbd>Q</kbd> Sweep • Smart Auto-Aim</span>
+            </div>
           </div>
           <div class="ctrl-item">
-            <div class="ctrl-keys"><kbd>L-CLICK</kbd></div>
-            <div class="ctrl-desc"><strong>3-Stage Crimson Combo</strong><span>Slash → Crescent Arc → Heavy Cleave</span></div>
-          </div>
-          <div class="ctrl-item">
-            <div class="ctrl-keys"><kbd>R-CLICK</kbd></div>
-            <div class="ctrl-desc"><strong>Parry &amp; Deflect</strong><span>Staggers foes, refills Dash &amp; empowers Crimson Wave</span></div>
+            <div class="ctrl-keys"><kbd>LMB</kbd><kbd>RMB</kbd></div>
+            <div class="ctrl-desc">
+              <strong>Mouse &amp; Keyboard</strong>
+              <span>360° Cursor Aim • <kbd>LMB</kbd> 3-Hit Combo • <kbd>RMB</kbd> Parry &amp; Crimson Wave</span>
+            </div>
           </div>
           <div class="ctrl-item">
             <div class="ctrl-keys"><kbd>SPACE</kbd></div>
-            <div class="ctrl-desc"><strong>Phantom Dash</strong><span>i-Frames + Red After-Images (LMB to Dash-Thrust)</span></div>
+            <div class="ctrl-desc">
+              <strong>Phantom Dash</strong>
+              <span>i-Frames + Red After-Images (Attack during Dash for Dash-Thrust)</span>
+            </div>
           </div>
-          <div class="ctrl-item ctrl-wide">
-            <div class="ctrl-keys"><kbd>Q</kbd> or <kbd>SHIFT</kbd></div>
-            <div class="ctrl-desc"><strong>Blood Sweep Special (50% Blood)</strong><span>Unleash a heavy 360° crimson blade storm that shreds enemies &amp; projectiles</span></div>
+          <div class="ctrl-item">
+            <div class="ctrl-keys"><kbd>TOUCH</kbd></div>
+            <div class="ctrl-desc">
+              <strong>Mobile &amp; Tablet Twin-Pad</strong>
+              <span>Left Virtual Thumbstick + Right Slash / Parry / Dash / Sweep Pad</span>
+            </div>
           </div>
         </div>
 
         <div class="modal-actions">
-          <button id="btn-start" class="primary-btn" disabled>LOADING SPRITESHEET...</button>
+          <button id="btn-start" class="primary-btn" type="button" disabled>LOADING SPRITESHEET...</button>
+          <button id="btn-open-leaderboard" class="secondary-btn" type="button">HALL OF BLOOD</button>
         </div>
       </div>
     </section>
@@ -162,10 +206,12 @@
       <div class="modal-card compact-card">
         <div class="crest-eyebrow">COMBAT SUSPENDED</div>
         <h2 class="modal-heading">PAUSED</h2>
-        <p class="game-subtitle">Press <kbd>ESC</kbd> to resume or restart your run from Wave 1.</p>
+        <p class="game-subtitle">Resume battle, inspect the Hall of Blood, restart from Wave 1, or return to the title sanctum.</p>
         <div class="modal-actions">
-          <button id="btn-resume" class="primary-btn">RESUME COMBAT</button>
-          <button id="btn-restart-pause" class="secondary-btn">RESTART RUN</button>
+          <button id="btn-resume" class="primary-btn" type="button">RESUME COMBAT</button>
+          <button id="btn-pause-leaderboard" class="secondary-btn" type="button">HALL OF BLOOD</button>
+          <button id="btn-restart-pause" class="secondary-btn" type="button">RESTART RUN</button>
+          <button id="btn-pause-title" class="secondary-btn" type="button">TITLE SCREEN</button>
         </div>
       </div>
     </section>
@@ -199,14 +245,63 @@
             <span id="stat-kills" class="stat-val">0</span>
           </div>
           <div class="stat-cell">
-            <span class="stat-label">BEST SCORE</span>
+            <span class="stat-label">LOCAL BEST</span>
             <span id="stat-best" class="stat-val">0</span>
           </div>
         </div>
 
+        <!-- Cloudflare D1 Leaderboard Submission Box -->
+        <div id="submit-score-box" class="submit-score-box">
+          <form id="submit-score-form" class="submit-score-form">
+            <input
+              id="player-name-input"
+              class="name-input"
+              type="text"
+              maxlength="16"
+              placeholder="ENTER CALLSIGN"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <button id="btn-submit-score" class="primary-btn submit-btn" type="submit">INSCRIBE SCORE</button>
+          </form>
+          <div id="submit-status" class="submit-status">Inscribe your run in the global Hall of Blood.</div>
+        </div>
+
         <div class="modal-actions">
-          <button id="btn-retry" class="primary-btn">FIGHT AGAIN [R]</button>
-          <button id="btn-endless" class="secondary-btn hidden">CONTINUE ENDLESS ECLIPSE</button>
+          <button id="btn-retry" class="primary-btn" type="button">FIGHT AGAIN [R]</button>
+          <button id="btn-end-leaderboard" class="secondary-btn" type="button">HALL OF BLOOD</button>
+          <button id="btn-endless" class="secondary-btn hidden" type="button">ENDLESS ECLIPSE</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Hall of Blood (Cloudflare D1 Global Leaderboard Modal) -->
+    <section id="leaderboard-screen" class="modal-screen hidden">
+      <div class="modal-card leaderboard-card">
+        <div class="crest-eyebrow">SANCTUM CHRONICLES</div>
+        <h2 class="modal-heading">HALL OF BLOOD</h2>
+        <p id="lb-status" class="lb-status">Loading global rankings...</p>
+
+        <div class="lb-table-wrap">
+          <table class="lb-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>SWORDSMAN</th>
+                <th>SCORE</th>
+                <th>WAVE</th>
+                <th>COMBO</th>
+                <th>PARRIES</th>
+                <th>MODE</th>
+              </tr>
+            </thead>
+            <tbody id="lb-tbody"></tbody>
+          </table>
+        </div>
+
+        <div class="modal-actions">
+          <button id="btn-refresh-lb" class="secondary-btn" type="button">REFRESH</button>
+          <button id="btn-close-lb" class="primary-btn" type="button">BACK</button>
         </div>
       </div>
     </section>

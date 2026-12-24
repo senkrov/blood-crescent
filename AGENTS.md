@@ -1,23 +1,28 @@
 # Agent notes — `senkrov/blood-crescent` (`bc.senkrov.com`)
 
-`senkrov/blood-crescent` (`bc.senkrov.com`) is a zero-dependency, zero-build 2D top-down dark fantasy combat arena served directly via Cloudflare Workers Static Assets (`public/` + `wrangler.jsonc`). Keep startup instant with plain HTML5 Canvas, CSS, procedural Web Audio SFX, and vanilla JavaScript—no npm runtime dependencies, bundlers, or external CDNs. The default branch is `master` (SHA-256 object format).
+`senkrov/blood-crescent` (`bc.senkrov.com`) is a zero-dependency, zero-build 2D top-down dark fantasy combat arena served via Cloudflare Workers Static Assets (`public/` + `worker.js` + `wrangler.jsonc`) with a global Hall of Blood leaderboard backed by Cloudflare D1 (`blood-crescent-db`). Keep startup instant with plain HTML5 Canvas, CSS, procedural Web Audio SFX, and vanilla ES modules—no npm runtime packages, bundlers, or external CDNs. The default branch is `master` (SHA-256 object format).
 
 ## Layout
 
-- `public/index.html`, `public/styles.css`, `public/favicon.svg`, `public/_headers` — gothic arena shell, HUD overlays, crimson-crescent SVG favicon, and security headers.
-- `public/game.js` — runtime sprite atlas slicer (Euclidean dark-background chroma-keying, border flood-strip, and EPX 2x pixel-art upscaling), procedural Web Audio synthesizer, 360° mouse-aim combat engine, 5-wave spawner, and Wave 5 Boss (**The Skull-Reaper**).
+- `public/index.html`, `public/styles.css`, `public/favicon.svg`, `public/_headers` — gothic arena shell, responsive desktop/mobile HUD, multi-touch virtual joystick & combat pad, Hall of Blood leaderboard modal, and security headers.
+- `public/game.js` — runtime sprite atlas slicer (Euclidean dark-background chroma-keying, border flood-strip, and EPX 2x pixel-art upscaling), procedural Web Audio synthesizer, hybrid 3-mode input engine (**Laptop Keyboard-Only**, **Mouse & Keyboard**, and **Mobile Multi-Touch**), smart melee/parry target-assist, 5-wave spawner, Wave 5 Boss (**The Skull-Reaper**), and D1 leaderboard client.
 - `public/assets/spritesheet.jpg` — composite dark fantasy combat sprite sheet sliced at startup onto offscreen canvases.
-- `wrangler.jsonc` — Cloudflare Workers Static Assets configuration bound to `bc.senkrov.com`.
+- `worker.js`, `migrations/0001_init.sql`, `wrangler.jsonc` — Cloudflare Worker handling `/api/leaderboard` (`GET` top rankings, validated/rate-limited `POST` score inscription + global rank lookup) against D1 (`DB` -> `blood-crescent-db`), while static assets bypass the Worker at the edge (`assets.run_worker_first: ["/api/*"]`).
 - `.github/workflows/deploy.yml` — SHA-256 GitHub Actions workflow deploying via `cloudflare/wrangler-action@v4` on push to `master`.
 
 ## Controls & Debug Hooks
 
-- **`WASD` / Arrow Keys** — Omnidirectional movement with 360° mouse cursor aiming.
-- **`SPACE`** — Phantom Dash (i-frames + crimson sprite after-images; `LMB` during/just after dash triggers a piercing **Dash-Thrust**).
-- **`Left-Click` (`J` fallback)** — 3-stage slash combo (quick cut → sweeping crimson crescent arc → heavy lunging cleave with hitstop, screen shake, and knockback). Fires a piercing **Crimson Wave** when empowered by a parry.
-- **`Right-Click` (`K` fallback)** — Parry / Deflect (staggers melee attackers, reflects enemy spell orbs at `3.2x` damage, restores `+1.5` Dash stamina, builds Blood meter, and empowers the next `Left-Click`).
-- **`Q` / `Shift`** — **Blood Sweep** (`50%` Blood meter; 360° crimson blade storm that shreds nearby foes and vaporizes enemy projectiles).
-- **`#boss` URL Hash** — Append `#boss` (e.g., `http://100.105.199.120:8788/#boss`) to jump directly into Wave 5 (**The Skull-Reaper**) with `75%` Blood meter for boss testing.
+- **Laptop Keyboard Mode (Zero Trackpad Needed)**:
+  - `WASD` Move + `SPACE` Dash
+  - `J` / `Enter` / `Z` (or 8-way `Arrow Keys` twin-stick aim-and-slash) — 3-Stage Slash Combo / Dash-Thrust / Crimson Wave
+  - `K` / `;` / `X` / `Right-Shift` / `/` — Parry & Deflect (auto-faces nearest parryable attacker)
+  - `L` / `U` / `C` / `Q` / `Left-Shift` — 360° Blood Sweep (`50%` Blood)
+- **Mouse & Keyboard Mode**:
+  - `WASD` Move, 360° Mouse Cursor Aiming, `LMB` Slash Combo, `RMB` Parry / Deflect, `SPACE` Dash, `Q` / `Shift` Blood Sweep.
+- **Mobile & Tablet Multi-Touch Mode**:
+  - Left floating virtual analog thumbstick + right-thumb ergonomic combat arc (`SLASH` with hold-combo & 360° drag-aim, `PARRY` with incoming-strike alert glow, `DASH`, and `SWEEP`).
+- **`#boss` URL Hash**:
+  - Append `#boss` (e.g., `http://100.105.199.120:8788/#boss`) to jump directly into Wave 5 (**The Skull-Reaper**) with `75%` Blood meter for boss testing (leaderboard submission is automatically disabled on `#boss` debug runs).
 
 ## Repo hygiene
 
@@ -26,7 +31,7 @@ Never commit or publish:
 - `.env*`, `.dev.vars*`, API keys, service-account JSON, or credentials
 - `.wrangler/`, `node_modules/`, `dist/`, `build/`, `logs/`, `*.log`, `*.tar.gz`, `.DS_Store`
 - `keystore/`, `*.jks`, `*.keystore`, `local.properties`, `*.apk`, `*.aab`, `*.mp4`, `*.tflite`
-- Scratch/debug crops or headless screenshots (`crop_*.png`, `zoom_*.png`, `verified_*.png`, `boss_keyed_check.png`, `shot_*.png`, `.playwright-cli/`)
+- Scratch/debug crops or headless screenshots (`*.png` outside `public/`, `.playwright-cli/`)
 
 ## `oside-omarchy` + Tailscale preview workflow
 
@@ -38,10 +43,10 @@ wrangler dev --ip 100.105.199.120 --port 8788
 
 ## Verification
 
-Before committing or deploying changes to `wrangler.jsonc` or `public/`, run:
+Before committing or deploying changes to `worker.js`, `wrangler.jsonc`, `migrations/`, or `public/`, run:
 
 ```sh
-node --check public/game.js && wrangler deploy --dry-run
+node --check worker.js && node --check public/game.js && wrangler deploy --dry-run
 ```
 
 ## Git & CI/CD
