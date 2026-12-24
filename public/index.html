@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#08060a" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="description" content="Blood Crescent — 2D top-down dark fantasy combat arena." />
+  <title>Blood Crescent — Dark Fantasy Arena</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="app">
+    <canvas id="game-canvas"></canvas>
+
+    <!-- Screen Vignette & Flash Overlays -->
+    <div id="vignette-overlay" class="overlay-fx"></div>
+    <div id="flash-overlay" class="overlay-fx"></div>
+
+    <!-- Top HUD -->
+    <header id="hud" class="hidden">
+      <div class="hud-left">
+        <div class="bar-group">
+          <div class="bar-label">
+            <span>VITALITY</span>
+            <span id="hp-text">100 / 100</span>
+          </div>
+          <div class="bar-track hp-track">
+            <div id="hp-trail" class="bar-fill hp-trail-fill"></div>
+            <div id="hp-fill" class="bar-fill hp-main-fill"></div>
+          </div>
+        </div>
+
+        <div class="bar-group">
+          <div class="bar-label">
+            <span>BLOOD METER</span>
+            <span id="blood-ready-badge" class="badge-hidden">SWEEP READY [Q / SHIFT]</span>
+            <span id="blood-text">0%</span>
+          </div>
+          <div class="bar-track blood-track">
+            <div id="blood-fill" class="bar-fill blood-main-fill"></div>
+            <div class="blood-threshold-mark" title="50% Required for Blood Sweep"></div>
+          </div>
+        </div>
+
+        <div class="stamina-row">
+          <span class="stamina-label">DASH [SPACE]</span>
+          <div id="dash-pips" class="dash-pips">
+            <div class="dash-pip"><div class="dash-pip-fill"></div></div>
+            <div class="dash-pip"><div class="dash-pip-fill"></div></div>
+            <div class="dash-pip"><div class="dash-pip-fill"></div></div>
+          </div>
+          <span id="empowered-badge" class="empowered-badge hidden">CRIMSON WAVE READY [LMB]</span>
+        </div>
+      </div>
+
+      <div class="hud-center">
+        <div id="wave-pill" class="wave-pill">
+          <span id="wave-num">WAVE 1 / 5</span>
+          <span class="wave-sep">•</span>
+          <span id="wave-name">SHADOWS AT THE GATE</span>
+        </div>
+        <div id="enemies-left" class="enemies-left">HOSTILES REMAINING: 0</div>
+      </div>
+
+      <div class="hud-right">
+        <div class="score-box">
+          <div class="score-label">BLOOD SCORE</div>
+          <div id="score-val" class="score-val">0</div>
+        </div>
+        <div id="combo-box" class="combo-box">
+          <div id="combo-mult" class="combo-mult">x1</div>
+          <div class="combo-sub">COMBO</div>
+          <div class="combo-timer-track">
+            <div id="combo-timer-fill" class="combo-timer-fill"></div>
+          </div>
+        </div>
+        <div class="hud-controls-mini">
+          <button id="btn-mute" class="icon-btn" title="Toggle Audio [M]">SFX: ON</button>
+          <button id="btn-pause" class="icon-btn" title="Pause [ESC]">PAUSE</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Center Wave Announcement & Parry Prompt -->
+    <div id="wave-banner" class="wave-banner hidden">
+      <div id="banner-sub" class="banner-sub">PREPARE YOUR BLADE</div>
+      <div id="banner-title" class="banner-title">WAVE I</div>
+    </div>
+
+    <div id="parry-prompt" class="parry-prompt hidden">PERFECT PARRY!</div>
+
+    <!-- Boss Health Bar (Wave 5) -->
+    <div id="boss-hud" class="boss-hud hidden">
+      <div class="boss-header">
+        <span id="boss-name" class="boss-name">THE SKULL-REAPER, HERALD OF THE ECLIPSE</span>
+        <span id="boss-phase" class="boss-phase">PHASE I</span>
+      </div>
+      <div class="boss-bar-track">
+        <div id="boss-hp-trail" class="boss-bar-trail"></div>
+        <div id="boss-hp-fill" class="boss-bar-fill"></div>
+      </div>
+    </div>
+
+    <!-- Bottom Quick Controls Bar -->
+    <footer id="controls-strip" class="controls-strip hidden">
+      <span><kbd>WASD</kbd> Move</span>
+      <span><kbd>SPACE</kbd> Dash (i-frames)</span>
+      <span><kbd>LMB</kbd> 3-Slash Combo / Dash-Thrust</span>
+      <span><kbd>RMB</kbd> Parry / Deflect</span>
+      <span><kbd>Q</kbd> / <kbd>SHIFT</kbd> 360° Blood Sweep</span>
+    </footer>
+
+    <!-- Title / Start Overlay -->
+    <section id="title-screen" class="modal-screen">
+      <div class="modal-card title-card">
+        <div class="crest-eyebrow">CURSED SANCTUM ARENA</div>
+        <h1 class="game-title">BLOOD CRESCENT</h1>
+        <p class="game-subtitle">
+          Wield a cursed crimson blade against relentless waves of dark infantry, lunging blood-knights,
+          cultist phantoms, and the Skull-Reaper. Master timing, parries, and blood-fueled blade storms.
+        </p>
+
+        <div class="sprite-preview-row">
+          <canvas id="preview-player" width="84" height="84"></canvas>
+          <canvas id="preview-slash" width="110" height="84"></canvas>
+          <canvas id="preview-boss" width="96" height="96"></canvas>
+        </div>
+
+        <div class="controls-grid">
+          <div class="ctrl-item">
+            <div class="ctrl-keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></div>
+            <div class="ctrl-desc"><strong>Omnidirectional Strafe</strong><span>360° Mouse Cursor Aiming</span></div>
+          </div>
+          <div class="ctrl-item">
+            <div class="ctrl-keys"><kbd>L-CLICK</kbd></div>
+            <div class="ctrl-desc"><strong>3-Stage Crimson Combo</strong><span>Slash → Crescent Arc → Heavy Cleave</span></div>
+          </div>
+          <div class="ctrl-item">
+            <div class="ctrl-keys"><kbd>R-CLICK</kbd></div>
+            <div class="ctrl-desc"><strong>Parry &amp; Deflect</strong><span>Staggers foes, refills Dash &amp; empowers Crimson Wave</span></div>
+          </div>
+          <div class="ctrl-item">
+            <div class="ctrl-keys"><kbd>SPACE</kbd></div>
+            <div class="ctrl-desc"><strong>Phantom Dash</strong><span>i-Frames + Red After-Images (LMB to Dash-Thrust)</span></div>
+          </div>
+          <div class="ctrl-item ctrl-wide">
+            <div class="ctrl-keys"><kbd>Q</kbd> or <kbd>SHIFT</kbd></div>
+            <div class="ctrl-desc"><strong>Blood Sweep Special (50% Blood)</strong><span>Unleash a heavy 360° crimson blade storm that shreds enemies &amp; projectiles</span></div>
+          </div>
+        </div>
+
+        <div class="modal-actions">
+          <button id="btn-start" class="primary-btn" disabled>LOADING SPRITESHEET...</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Pause Overlay -->
+    <section id="pause-screen" class="modal-screen hidden">
+      <div class="modal-card compact-card">
+        <div class="crest-eyebrow">COMBAT SUSPENDED</div>
+        <h2 class="modal-heading">PAUSED</h2>
+        <p class="game-subtitle">Press <kbd>ESC</kbd> to resume or restart your run from Wave 1.</p>
+        <div class="modal-actions">
+          <button id="btn-resume" class="primary-btn">RESUME COMBAT</button>
+          <button id="btn-restart-pause" class="secondary-btn">RESTART RUN</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Game Over / Victory Overlay -->
+    <section id="end-screen" class="modal-screen hidden">
+      <div class="modal-card compact-card">
+        <div id="end-eyebrow" class="crest-eyebrow">THE CURSE CLAIMS ANOTHER</div>
+        <h2 id="end-heading" class="modal-heading">YOU FELL IN BATTLE</h2>
+        <p id="end-detail" class="game-subtitle">Slain in Wave 1.</p>
+
+        <div class="stats-grid">
+          <div class="stat-cell">
+            <span class="stat-label">FINAL SCORE</span>
+            <span id="stat-score" class="stat-val">0</span>
+          </div>
+          <div class="stat-cell">
+            <span class="stat-label">WAVE REACHED</span>
+            <span id="stat-wave" class="stat-val">1 / 5</span>
+          </div>
+          <div class="stat-cell">
+            <span class="stat-label">MAX COMBO</span>
+            <span id="stat-combo" class="stat-val">x1</span>
+          </div>
+          <div class="stat-cell">
+            <span class="stat-label">PERFECT PARRIES</span>
+            <span id="stat-parries" class="stat-val">0</span>
+          </div>
+          <div class="stat-cell">
+            <span class="stat-label">HOSTILES SLAIN</span>
+            <span id="stat-kills" class="stat-val">0</span>
+          </div>
+          <div class="stat-cell">
+            <span class="stat-label">BEST SCORE</span>
+            <span id="stat-best" class="stat-val">0</span>
+          </div>
+        </div>
+
+        <div class="modal-actions">
+          <button id="btn-retry" class="primary-btn">FIGHT AGAIN [R]</button>
+          <button id="btn-endless" class="secondary-btn hidden">CONTINUE ENDLESS ECLIPSE</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script src="/game.js"></script>
+</body>
+</html>

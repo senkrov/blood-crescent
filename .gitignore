@@ -1,0 +1,42 @@
+# Cloudflare / local dev
+.wrangler/
+node_modules/
+.dev.vars*
+
+# Secrets & credentials
+.env*
+*.env
+*.pem
+*.key
+*service-account*.json
+*credentials*.json
+
+# Build, archive, OS & log artifacts
+dist/
+build/
+logs/
+*.log
+*.tar.gz
+.DS_Store
+
+# Mobile signing & model weights
+keystore/
+*.jks
+*.keystore
+local.properties
+*.apk
+*.aab
+*.tflite
+
+# Local media & video files
+media/
+**/media/
+*.mp4
+*.mkv
+*.mov
+*.webm
+
+# Temporary debug / headless screenshot PNGs
+.playwright-cli/
+*.png
+!public/**/*.png
