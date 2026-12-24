@@ -5,7 +5,7 @@
 ## Layout
 
 - `public/index.html`, `public/styles.css`, `public/favicon.svg`, `public/_headers` — pixelated dark-fantasy arena shell, stepped pixel HUD & modals, multi-touch virtual joystick & combat pad, Hall of Blood leaderboard modal, and security headers.
-- `public/game.js` — integer-locked pixel sprite renderer, procedural Web Audio synthesizer, hybrid 3-mode input engine (**Laptop Keyboard-Only**, **Mouse & Keyboard**, and **Mobile Multi-Touch**), smart melee/parry target-assist, 5 unique enemy archetypes, strength-coded progressive attack telegraphs, whole-number streak scoring, Wave 5 Boss (**The Skull-Reaper**), and D1 leaderboard client.
+- `public/game.js` — integer-locked pixel sprite renderer, procedural Web Audio synthesizer, hybrid 3-mode input engine (**Laptop Keyboard-Only**, **Mouse & Keyboard**, and **Mobile Multi-Touch**), stationary swings + weight-based enemy knockback, movement-direction facing (snapping to attack direction on swing), smart melee/parry target-assist, 5 unique enemy archetypes, 20-Level Campaign + Endless Mode, 4 Act Bosses (**The Iron Warden**, **The Blood Archon**, **The Pale Twin-Blade**, and **The Skull-Reaper**), 5 playable weapons + rare pickups, strength-coded progressive attack telegraphs, whole-number streak scoring, and D1 leaderboard client.
 - `public/assets/sprites.png`, `public/assets/pixel.ttf`, `public/assets/spritesheet.jpg` — lossless feet-anchored RGBA pixel sprite sheet, local bitmap TrueType pixel font, and reference sprite sheet.
 - `worker.js`, `migrations/0001_init.sql`, `wrangler.jsonc` — Cloudflare Worker handling `/api/leaderboard` (`GET` top rankings, validated/rate-limited `POST` score inscription + global rank lookup) against D1 (`DB` -> `blood-crescent-db`), while static assets bypass the Worker at the edge (`assets.run_worker_first: ["/api/*"]`).
 - `.github/workflows/deploy.yml` — SHA-256 GitHub Actions workflow deploying via `cloudflare/wrangler-action@v4` on push to `master`.
@@ -21,8 +21,8 @@
   - `WASD` Move, 360° Mouse Cursor Aiming, `LMB` Slash Combo, `RMB` Parry / Deflect, `SPACE` Dash, `Q` / `Shift` Blood Sweep.
 - **Mobile & Tablet Multi-Touch Mode**:
   - Left floating virtual analog thumbstick + right-thumb ergonomic combat arc (`SLASH` with hold-combo & 360° drag-aim, `PARRY` with incoming-strike alert glow, `DASH`, and `SWEEP`).
-- **`#boss` URL Hash**:
-  - Append `#boss` (e.g., `http://100.105.199.120:8788/#boss`) to jump directly into Wave 5 (**The Skull-Reaper**) with `75%` Blood meter for boss testing (leaderboard submission is automatically disabled on `#boss` debug runs).
+- **`#boss` / `#boss1`..`#boss4` URL Hashes**:
+  - Append `#boss1` (Level 5 **The Iron Warden**), `#boss2` (Level 10 **The Blood Archon**), `#boss3` (Level 15 **The Pale Twin-Blade**), or `#boss` / `#boss4` (Level 20 **The Skull-Reaper**) to jump directly into any Act Boss encounter with `75%` Blood meter for testing (leaderboard submission is automatically disabled on `#boss*` debug runs).
 
 ## Repo hygiene
 

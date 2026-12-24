@@ -45,17 +45,23 @@
             <div class="dash-pip"><div class="dash-pip-fill"></div></div>
           </div>
           <span id="empowered-tag" class="empowered-tag hidden">WAVE</span>
+          <span id="overcharge-tag" class="overcharge-tag hidden">ECLIPSE</span>
+        </div>
+
+        <div class="weapon-row">
+          <canvas id="hud-weapon-icon" width="22" height="22"></canvas>
+          <span id="hud-weapon-name" class="weapon-name">CRIMSON KATANA</span>
         </div>
       </div>
 
       <div class="hud-center">
-        <div id="wave-label" class="wave-label">WAVE 1/5</div>
-        <div id="wave-dots" class="wave-dots" aria-label="Wave progress">
+        <div id="wave-label" class="wave-label">LVL 1/20</div>
+        <div id="wave-dots" class="wave-dots" aria-label="Act progress">
           <span class="wave-dot"></span>
           <span class="wave-dot"></span>
           <span class="wave-dot"></span>
           <span class="wave-dot"></span>
-          <span class="wave-dot"></span>
+          <span class="wave-dot boss-dot"></span>
         </div>
         <div id="wave-meta" class="wave-meta"></div>
       </div>
@@ -147,7 +153,7 @@
         </div>
 
         <h1 class="game-title">BLOOD CRESCENT</h1>
-        <p class="game-subtitle">FIVE WAVES UNDER THE ECLIPSE</p>
+        <p class="game-subtitle">20 LEVELS · 4 BOSSES · RARE ARMS</p>
 
         <div class="modal-actions">
           <button id="btn-start" class="px-btn px-btn-primary" type="button" disabled>LOADING...</button>
@@ -186,8 +192,8 @@
 
         <div class="summary-row">
           <div class="summary-item">
-            <span id="stat-wave" class="summary-val">1/5</span>
-            <span class="summary-label">WAVE</span>
+            <span id="stat-wave" class="summary-val">1/20</span>
+            <span class="summary-label">LEVEL</span>
           </div>
           <div class="summary-item">
             <span id="stat-kills" class="summary-val">0</span>

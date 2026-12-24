@@ -141,7 +141,7 @@ export default {
 
           const playerName = sanitizeName(body.playerName);
           const score = toBoundedInt(body.score, 1, 5_000_000);
-          const wave = toBoundedInt(body.wave, 1, 99);
+          const wave = toBoundedInt(body.wave, 1, 999);
           const maxCombo = toBoundedInt(body.maxCombo ?? 1, 1, 9999);
           const parries = toBoundedInt(body.parries ?? 0, 0, 9999);
           const kills = toBoundedInt(body.kills ?? 0, 0, 99999);

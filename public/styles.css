@@ -244,6 +244,33 @@ html, body {
   box-shadow: 0 2px 0 var(--border-dark);
 }
 
+.overcharge-tag {
+  padding: 2px 6px;
+  font-size: 10px;
+  color: #ffffff;
+  background: var(--crimson);
+  border: 2px solid var(--gold);
+  box-shadow: 0 2px 0 var(--border-dark);
+}
+
+.weapon-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.weapon-row canvas {
+  image-rendering: pixelated;
+}
+
+.weapon-name {
+  font-size: 10px;
+  color: var(--gold);
+  text-shadow: 2px 2px 0 var(--border-dark);
+  letter-spacing: 1px;
+}
+
 /* HUD Center */
 .hud-center {
   display: flex;
@@ -271,6 +298,10 @@ html, body {
   border: 2px solid #3f334d;
 }
 
+.wave-dot.boss-dot {
+  border-color: #8f1d35;
+}
+
 .wave-dot.cleared {
   background: var(--crimson);
   border-color: var(--crimson-hi);
@@ -280,6 +311,11 @@ html, body {
   width: 16px;
   background: var(--gold);
   border-color: var(--bone);
+}
+
+.wave-dot.boss-dot.current {
+  background: var(--crimson-hi);
+  border-color: var(--gold);
 }
 
 .wave-meta {

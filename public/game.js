@@ -3,9 +3,10 @@
  * Zero-dependency HTML5 Canvas + Lossless Pixel Sprite Sheet + Procedural Audio
  * Features:
  *  - Crisp integer-locked pixel rendering (zero JPEG noise or EPX warping)
- *  - 5 distinct non-boss enemy archetypes + Wave 5 Boss (The Skull-Reaper)
- *  - Strength-coded progressive ground telegraphs & low-noise pixel effects
- *  - Simplified transparent arcade scoring (whole-number x1..x4 multiplier)
+ *  - Stationary precision swings (zero forward self-lunge) + weight-based enemy knockback
+ *  - Movement-direction character facing (snaps to attack direction while attacking)
+ *  - 20-Level Campaign across 4 Acts + 4 distinct Act Bosses + Endless Mode
+ *  - Rare battlefield pickups: 5 distinct playable weapons + 2 tactical boons
  *  - Hybrid controls: Laptop Keyboard-Only, Mouse & Keyboard, Mobile Multi-Touch
  * ============================================================================ */
 (() => {
@@ -50,7 +51,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 2. LOSSLESS PIXEL SPRITE SHEET LOADER (public/assets/sprites.png 256x608)
+  // 2. LOSSLESS PIXEL SPRITE SHEET LOADER (public/assets/sprites.png 256x832)
   // --------------------------------------------------------------------------
   const SHEET_LAYOUT = {
     player_idle:   { y: 0,   size: 32, start: 0, count: 4 },
@@ -79,7 +80,12 @@
     boss_sweep:   { y: 480, size: 64, start: 0, count: 2 },
     boss_smash:   { y: 480, size: 64, start: 2, count: 2 },
     boss_leap:    { y: 544, size: 64, start: 0, count: 2 },
-    boss_stagger: { y: 544, size: 64, start: 2, count: 1 }
+    boss_stagger: { y: 544, size: 64, start: 2, count: 1 },
+
+    pickups:        { y: 608, size: 32, start: 0, count: 7 },
+    boss_warden:    { y: 640, size: 64, start: 0, count: 4 },
+    boss_archon:    { y: 704, size: 64, start: 0, count: 4 },
+    boss_twinblade: { y: 768, size: 64, start: 0, count: 4 }
   };
 
   class PixelAtlas {
@@ -105,7 +111,7 @@
     sliceAll(img) {
       for (const [group, def] of Object.entries(SHEET_LAYOUT)) {
         this.frames[group] = [];
-        this.tinted[group] = { white: [], crimson: [], cyan: [], violet: [] };
+        this.tinted[group] = { white: [], crimson: [], cyan: [], violet: [], gold: [] };
 
         for (let i = 0; i < def.count; i++) {
           const sx = (def.start + i) * def.size;
@@ -121,7 +127,8 @@
           this.tinted[group].white.push(this.makeSilhouette(cell, '#ffffff', 0.92));
           this.tinted[group].crimson.push(this.makeSilhouette(cell, '#e02443', 0.72));
           this.tinted[group].cyan.push(this.makeSilhouette(cell, '#7df4ff', 0.88));
-          this.tinted[group].violet.push(this.makeSilhouette(cell, '#9b6dff', 0.75));
+          this.tinted[group].violet.push(this.makeSilhouette(cell, '#c79bff', 0.84));
+          this.tinted[group].gold.push(this.makeSilhouette(cell, '#f4cc7a', 0.86));
         }
       }
     }
@@ -173,29 +180,29 @@
       return buf;
     }
 
-    slash(stage = 1) {
+    slash(stage = 1, pitchScale = 1.0) {
       const actx = this.ensure();
       if (!actx) return;
       const now = actx.currentTime;
 
       const src = actx.createBufferSource();
-      src.buffer = this.noiseBuffer(stage === 3 ? 0.22 : 0.14);
+      src.buffer = this.noiseBuffer(stage >= 3 ? 0.22 : 0.14);
       const filt = actx.createBiquadFilter();
       filt.type = 'bandpass';
-      const baseF = stage === 1 ? 1200 : stage === 2 ? 900 : 620;
+      const baseF = (stage === 1 ? 1200 : stage === 2 ? 900 : 620) * pitchScale;
       filt.frequency.setValueAtTime(baseF * 1.35, now);
-      filt.frequency.exponentialRampToValueAtTime(baseF * 0.45, now + (stage === 3 ? 0.2 : 0.12));
+      filt.frequency.exponentialRampToValueAtTime(baseF * 0.45, now + (stage >= 3 ? 0.2 : 0.12));
       filt.Q.value = 1.8;
 
       const gain = actx.createGain();
-      gain.gain.setValueAtTime(stage === 3 ? 0.24 : 0.16, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + (stage === 3 ? 0.21 : 0.13));
+      gain.gain.setValueAtTime(stage >= 3 ? 0.24 : 0.16, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + (stage >= 3 ? 0.21 : 0.13));
       src.connect(filt).connect(gain).connect(actx.destination);
       src.start(now);
 
       const osc = actx.createOscillator();
       osc.type = 'triangle';
-      osc.frequency.setValueAtTime(stage === 3 ? 300 : 460 + stage * 60, now);
+      osc.frequency.setValueAtTime((stage >= 3 ? 300 : 460 + stage * 60) * pitchScale, now);
       osc.frequency.exponentialRampToValueAtTime(125, now + 0.1);
       const og = actx.createGain();
       og.gain.setValueAtTime(0.07, now);
@@ -253,6 +260,44 @@
       osc.connect(g).connect(actx.destination);
       osc.start(now);
       osc.stop(now + 0.07);
+    }
+
+    pickup(isWeapon = true) {
+      const actx = this.ensure();
+      if (!actx) return;
+      const now = actx.currentTime;
+      const notes = isWeapon ? [440, 554.37, 659.25, 880] : [523.25, 659.25, 783.99];
+      notes.forEach((freq, i) => {
+        const osc = actx.createOscillator();
+        osc.type = isWeapon ? 'triangle' : 'sine';
+        const t0 = now + i * 0.055;
+        osc.frequency.setValueAtTime(freq, t0);
+        const g = actx.createGain();
+        g.gain.setValueAtTime(0.001, t0);
+        g.gain.linearRampToValueAtTime(0.12, t0 + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.0008, t0 + 0.24);
+        osc.connect(g).connect(actx.destination);
+        osc.start(t0);
+        osc.stop(t0 + 0.26);
+      });
+    }
+
+    dropSpawn() {
+      const actx = this.ensure();
+      if (!actx) return;
+      const now = actx.currentTime;
+      [660, 990].forEach((freq, i) => {
+        const osc = actx.createOscillator();
+        osc.type = 'sine';
+        const t0 = now + i * 0.06;
+        osc.frequency.setValueAtTime(freq, t0);
+        const g = actx.createGain();
+        g.gain.setValueAtTime(0.07, t0);
+        g.gain.exponentialRampToValueAtTime(0.0008, t0 + 0.2);
+        osc.connect(g).connect(actx.destination);
+        osc.start(t0);
+        osc.stop(t0 + 0.22);
+      });
     }
 
     heavyWarn() {
@@ -393,7 +438,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 4. ARENA, ENEMY POINTS & 5-WAVE ENCOUNTER DEFINITIONS
+  // 4. ARENA, WEAPONS, PICKUPS & 20-LEVEL CAMPAIGN (+ 4 ACT BOSSES)
   // --------------------------------------------------------------------------
   const ARENA = {
     w: 1440,
@@ -407,54 +452,316 @@
     ]
   };
 
-  // Transparent, round point values (multiplied by x1..x4 streak multiplier)
   const SCORE_VALUES = {
     ghoul: 100,
     acolyte: 150,
     bomber: 200,
     wraith: 200,
     knight: 250,
-    boss: 1000,
+    boss_warden: 1000,
+    boss_archon: 1250,
+    boss_twinblade: 1500,
+    boss_reaper: 2000,
     parry: 100,
-    waveClear: 500
+    pickup: 100,
+    levelClear: 300,
+    bossLevelClear: 750
   };
 
-  const ROMAN_WAVES = ['I', 'II', 'III', 'IV', 'V'];
+  // 5 Distinct Playable Weapons (Starter Katana + 4 Rare Drops)
+  // Knockback impulses are restrained and divided by enemy.weight so light foes
+  // slide back slightly while heavy knights barely budge and bosses micro-flinch.
+  const WEAPONS = {
+    katana: {
+      id: 'katana',
+      name: 'CRIMSON KATANA',
+      shortLabel: 'KATANA',
+      iconIndex: 0,
+      color: '#ff4f6d',
+      pitch: 1.0,
+      maxStage: 3,
+      speedMult: 1.0,
+      attackMoveMult: 0.85,
+      bloodMult: 1.0,
+      killHeal: 0,
+      breakProjectilesAll: false,
+      windup:  [0.042, 0.055, 0.095],
+      active:  [0.11,  0.12,  0.15],
+      recover: [0.075, 0.08,  0.15],
+      dmg:     [22,    30,    48],
+      reach:   [86,    98,    118],
+      halfArc: [1.12,  1.45,  1.72],
+      kb:      [95,    115,   165],
+      dashDmg: 36,
+      dashReach: 112,
+      dashArc: 0.75,
+      dashKb: 135
+    },
+    fangs: {
+      id: 'fangs',
+      name: 'TWIN SHADE FANGS',
+      shortLabel: 'TWIN FANGS',
+      iconIndex: 1,
+      color: '#7df4ff',
+      pitch: 1.32,
+      maxStage: 4,
+      speedMult: 1.15,
+      attackMoveMult: 0.96,
+      bloodMult: 1.0,
+      killHeal: 0,
+      breakProjectilesAll: false,
+      windup:  [0.028, 0.03,  0.034, 0.06],
+      active:  [0.085, 0.085, 0.09,  0.13],
+      recover: [0.042, 0.042, 0.048, 0.11],
+      dmg:     [17,    19,    23,    42],
+      reach:   [78,    82,    88,    108],
+      halfArc: [1.08,  1.18,  1.28,  1.65],
+      kb:      [60,    66,    75,    125],
+      dashDmg: 34,
+      dashReach: 108,
+      dashArc: 0.85,
+      dashKb: 105
+    },
+    greatsword: {
+      id: 'greatsword',
+      name: 'EXECUTIONER BLADE',
+      shortLabel: 'GREATSWORD',
+      iconIndex: 2,
+      color: '#f4cc7a',
+      pitch: 0.72,
+      maxStage: 3,
+      speedMult: 0.93,
+      attackMoveMult: 0.74,
+      bloodMult: 1.15,
+      killHeal: 0,
+      breakProjectilesAll: true,
+      windup:  [0.072, 0.086, 0.13],
+      active:  [0.14,  0.15,  0.18],
+      recover: [0.105, 0.115, 0.2],
+      dmg:     [36,    48,    78],
+      reach:   [112,   124,   142],
+      halfArc: [1.35,  1.6,   1.92],
+      kb:      [165,   200,   265],
+      dashDmg: 54,
+      dashReach: 130,
+      dashArc: 0.95,
+      dashKb: 210
+    },
+    scythe: {
+      id: 'scythe',
+      name: 'SANGUINE SCYTHE',
+      shortLabel: 'SCYTHE',
+      iconIndex: 3,
+      color: '#ff4f6d',
+      pitch: 0.86,
+      maxStage: 3,
+      speedMult: 1.03,
+      attackMoveMult: 0.86,
+      bloodMult: 1.4,
+      killHeal: 2,
+      breakProjectilesAll: false,
+      windup:  [0.05,  0.06,  0.1],
+      active:  [0.13,  0.14,  0.17],
+      recover: [0.082, 0.09,  0.165],
+      dmg:     [26,    35,    56],
+      reach:   [108,   118,   136],
+      halfArc: [1.65,  1.95,  2.35],
+      kb:      [105,   125,   175],
+      dashDmg: 42,
+      dashReach: 122,
+      dashArc: 1.15,
+      dashKb: 145
+    },
+    glaive: {
+      id: 'glaive',
+      name: 'ECLIPSE GLAIVE',
+      shortLabel: 'GLAIVE',
+      iconIndex: 4,
+      color: '#c79bff',
+      pitch: 1.08,
+      maxStage: 3,
+      speedMult: 1.06,
+      attackMoveMult: 0.88,
+      bloodMult: 1.1,
+      killHeal: 0,
+      breakProjectilesAll: false,
+      windup:  [0.045, 0.056, 0.094],
+      active:  [0.12,  0.13,  0.15],
+      recover: [0.074, 0.08,  0.15],
+      dmg:     [25,    34,    52],
+      reach:   [130,   140,   152],
+      halfArc: [0.85,  1.25,  1.52],
+      kb:      [120,   140,   185],
+      dashDmg: 44,
+      dashReach: 146,
+      dashArc: 0.68,
+      dashKb: 165
+    }
+  };
 
-  const WAVES = [
+  const RARE_WEAPON_IDS = ['fangs', 'greatsword', 'scythe', 'glaive'];
+
+  const PICKUP_ITEMS = {
+    katana:     { kind: 'weapon', weaponId: 'katana',     label: 'KATANA',      fullName: 'CRIMSON KATANA',    iconIndex: 0, color: '#ff4f6d' },
+    fangs:      { kind: 'weapon', weaponId: 'fangs',      label: 'TWIN FANGS',  fullName: 'TWIN SHADE FANGS',  iconIndex: 1, color: '#7df4ff' },
+    greatsword: { kind: 'weapon', weaponId: 'greatsword', label: 'GREATSWORD',  fullName: 'EXECUTIONER BLADE', iconIndex: 2, color: '#f4cc7a' },
+    scythe:     { kind: 'weapon', weaponId: 'scythe',     label: 'SCYTHE',      fullName: 'SANGUINE SCYTHE',   iconIndex: 3, color: '#ff4f6d' },
+    glaive:     { kind: 'weapon', weaponId: 'glaive',     label: 'GLAIVE',      fullName: 'ECLIPSE GLAIVE',    iconIndex: 4, color: '#c79bff' },
+    chalice:    { kind: 'boon',   boonId: 'chalice',      label: 'CHALICE',     fullName: '+35 HP · +50 BLOOD', iconIndex: 5, color: '#7df4a8' },
+    signet:     { kind: 'boon',   boonId: 'signet',       label: 'ECLIPSE',     fullName: 'ECLIPSE OVERDRIVE', iconIndex: 6, color: '#f4cc7a' }
+  };
+
+  // 20-Level Campaign across 4 Acts, with Bosses at Levels 5, 10, 15, and 20
+  const CAMPAIGN_LEVELS = [
+    // ACT I — THE OUTER GATE (Levels 1-5)
     {
-      title: 'SHADOWS AT THE GATE',
+      title: 'OUTER SANCTUM',
       groups: [
-        { delay: 0.2, ghoul: 5 },
-        { delay: 4.5, ghoul: 4, knight: 1 }
+        { delay: 0.2, ghoul: 4 },
+        { delay: 3.8, ghoul: 4 }
       ]
     },
     {
-      title: 'CRIMSON RITUAL',
+      title: 'IRON PATROL',
       groups: [
-        { delay: 0.3, ghoul: 4, acolyte: 2, knight: 1 },
-        { delay: 6.0, ghoul: 3, bomber: 2, acolyte: 1 }
+        { delay: 0.2, ghoul: 4, knight: 1 },
+        { delay: 4.5, ghoul: 4 }
       ]
     },
     {
-      title: 'COVENANT OF BLOOD',
+      title: 'BLOOD VESPERS',
       groups: [
-        { delay: 0.3, ghoul: 3, wraith: 2, acolyte: 2 },
-        { delay: 6.5, ghoul: 3, knight: 2, bomber: 2 }
+        { delay: 0.3, ghoul: 3, acolyte: 2 },
+        { delay: 5.0, ghoul: 3, knight: 1 }
       ]
     },
     {
-      title: 'NIGHT OF THE ECLIPSE',
+      title: 'CINDER COURTYARD',
       groups: [
-        { delay: 0.3, ghoul: 4, knight: 2, wraith: 2, acolyte: 2 },
-        { delay: 7.0, ghoul: 3, knight: 2, bomber: 2, wraith: 1 }
+        { delay: 0.3, ghoul: 3, bomber: 2 },
+        { delay: 5.2, ghoul: 3, knight: 1, acolyte: 1 }
+      ]
+    },
+    {
+      title: 'THE IRON WARDEN',
+      boss: true,
+      bossKind: 'warden',
+      groups: [
+        { delay: 0.4, bossKind: 'warden', ghoul: 2 }
+      ]
+    },
+
+    // ACT II — THE SANGUINE CLOISTER (Levels 6-10)
+    {
+      title: 'VEIL OF ASH',
+      groups: [
+        { delay: 0.3, ghoul: 3, wraith: 2 },
+        { delay: 5.2, ghoul: 3, bomber: 1, acolyte: 1 }
+      ]
+    },
+    {
+      title: 'CRIMSON GALLERY',
+      groups: [
+        { delay: 0.3, knight: 2, acolyte: 2 },
+        { delay: 5.5, ghoul: 4, wraith: 1 }
+      ]
+    },
+    {
+      title: 'ALCHEMIST KILN',
+      groups: [
+        { delay: 0.3, bomber: 3, ghoul: 3 },
+        { delay: 5.5, wraith: 2, knight: 1 }
+      ]
+    },
+    {
+      title: 'CLOISTER AMBUSH',
+      groups: [
+        { delay: 0.3, wraith: 3, acolyte: 2 },
+        { delay: 5.8, knight: 2, ghoul: 3 }
+      ]
+    },
+    {
+      title: 'THE BLOOD ARCHON',
+      boss: true,
+      bossKind: 'archon',
+      groups: [
+        { delay: 0.4, bossKind: 'archon', acolyte: 2 }
+      ]
+    },
+
+    // ACT III — HALL OF BLADES (Levels 11-15)
+    {
+      title: 'STEEL CORRIDOR',
+      groups: [
+        { delay: 0.3, knight: 3, ghoul: 2 },
+        { delay: 5.8, bomber: 2, acolyte: 2 }
+      ]
+    },
+    {
+      title: 'PHANTOM RING',
+      groups: [
+        { delay: 0.3, wraith: 3, ghoul: 3 },
+        { delay: 5.8, knight: 2, acolyte: 2 }
+      ]
+    },
+    {
+      title: 'VOLATILE NAVE',
+      groups: [
+        { delay: 0.3, bomber: 3, ghoul: 4 },
+        { delay: 6.0, knight: 2, wraith: 2 }
+      ]
+    },
+    {
+      title: 'ECLIPSE VIGIL',
+      groups: [
+        { delay: 0.3, knight: 2, wraith: 2, acolyte: 2 },
+        { delay: 6.2, ghoul: 4, bomber: 2 }
+      ]
+    },
+    {
+      title: 'THE PALE TWIN-BLADE',
+      boss: true,
+      bossKind: 'twinblade',
+      groups: [
+        { delay: 0.4, bossKind: 'twinblade', wraith: 2 }
+      ]
+    },
+
+    // ACT IV — THRONE OF THE CRESCENT (Levels 16-20)
+    {
+      title: 'CRIMSON BASTION',
+      groups: [
+        { delay: 0.3, knight: 3, acolyte: 3 },
+        { delay: 6.2, wraith: 3, bomber: 2 }
+      ]
+    },
+    {
+      title: 'NIGHT OF FANGS',
+      groups: [
+        { delay: 0.3, ghoul: 5, wraith: 3 },
+        { delay: 6.2, knight: 2, bomber: 2, acolyte: 2 }
+      ]
+    },
+    {
+      title: 'PYRE OF SAINTS',
+      groups: [
+        { delay: 0.3, knight: 3, bomber: 3 },
+        { delay: 6.5, wraith: 3, acolyte: 3 }
+      ]
+    },
+    {
+      title: 'ROYAL GUARD',
+      groups: [
+        { delay: 0.3, knight: 3, wraith: 2, acolyte: 2 },
+        { delay: 6.8, knight: 2, wraith: 2, bomber: 2, ghoul: 3 }
       ]
     },
     {
       title: 'THE SKULL-REAPER',
       boss: true,
+      bossKind: 'reaper',
       groups: [
-        { delay: 0.5, boss: 1, ghoul: 2, acolyte: 1 }
+        { delay: 0.5, bossKind: 'reaper', ghoul: 2, acolyte: 1, wraith: 1 }
       ]
     }
   ];
@@ -484,6 +791,9 @@
     bloodFill: document.getElementById('blood-fill'),
     dashPips: Array.from(document.querySelectorAll('#dash-pips .dash-pip-fill')),
     empoweredTag: document.getElementById('empowered-tag'),
+    overchargeTag: document.getElementById('overcharge-tag'),
+    hudWeaponIcon: document.getElementById('hud-weapon-icon'),
+    hudWeaponName: document.getElementById('hud-weapon-name'),
     waveLabel: document.getElementById('wave-label'),
     waveDots: Array.from(document.querySelectorAll('#wave-dots .wave-dot')),
     waveDotsWrap: document.getElementById('wave-dots'),
@@ -551,14 +861,13 @@
         const hval = ((x * 17 + y * 31) % 7) - 3;
         f.fillStyle = `rgb(${18 + hval}, ${13 + hval}, ${25 + hval})`;
         f.fillRect(x + 2, y + 2, tile - 2, tile - 2);
-        // Pixel highlight corner notch on stone slabs
         f.fillStyle = 'rgba(255, 235, 245, 0.03)';
         f.fillRect(x + 2, y + 2, tile - 4, 2);
         f.fillRect(x + 2, y + 2, 2, tile - 4);
       }
     }
 
-    // Center Pixel Blood-Crescent Sanctum Sigil (stepped pixel circle)
+    // Center Pixel Blood-Crescent Sanctum Sigil
     const cx = Math.floor(ARENA.w / 2);
     const cy = Math.floor(ARENA.h / 2);
     const stepPx = 4;
@@ -569,7 +878,6 @@
           f.fillStyle = 'rgba(164, 24, 48, 0.22)';
           f.fillRect(cx + px, cy + py, stepPx, stepPx);
         }
-        // Inner crescent moon inlay
         const rOuter = Math.hypot(px, py);
         const rCut = Math.hypot(px - 22, py + 12);
         if (rOuter < 68 && rCut > 56) {
@@ -600,7 +908,6 @@
     f.fillRect(ARENA.w - pad, pad - 2, 2, ARENA.h - (pad - 2) * 2);
   }
 
-  // Clean, low-noise pixel blood droplets on kills only (never obscures telegraphs)
   function stampPixelBlood(x, y, count = 4) {
     const f = floorCtx;
     for (let i = 0; i < count; i++) {
@@ -651,6 +958,7 @@
   };
 
   let autoFocusTimer = null;
+  let lastHudWeaponId = '';
 
   const state = {
     mode: 'title', // 'title' | 'playing' | 'paused' | 'gameover' | 'victory'
@@ -669,7 +977,8 @@
     camX: ARENA.w / 2,
     camY: ARENA.h / 2,
     waveIndex: 0,
-    currentWaveTitle: 'SHADOWS AT THE GATE',
+    currentWaveTitle: 'OUTER SANCTUM',
+    currentWaveIsBoss: false,
     waveBannerTimer: 0,
     pendingGroups: [],
     waveClock: 0,
@@ -677,16 +986,19 @@
     waveClearedAwarded: false,
     score: 0,
     bestScore: Number(safeGetStorage('blood_crescent_best', '0') || 0),
-    combo: 0,      // current hit streak
-    maxCombo: 1,   // highest multiplier reached (1..4)
-    maxStreak: 0,  // highest hit streak reached
+    combo: 0,
+    maxCombo: 1,
+    maxStreak: 0,
     comboTimer: 0,
     parriesLanded: 0,
     kills: 0,
+    killsSinceLastDrop: 0,
+    lastDroppedWeaponId: '',
     enemies: [],
+    pickups: [],
     projectiles: [],
-    mortars: [],      // arcing Cinder Alchemist flasks + death bombs
-    hazardZones: [],  // short-lived smoldering ember circles
+    mortars: [],
+    hazardZones: [],
     slashArcs: [],
     shockwaves: [],
     afterImages: [],
@@ -710,6 +1022,8 @@
     hpTrail: 100,
     blood: 25,
     maxBlood: 100,
+    weaponId: 'katana',
+    overchargeTimer: 0,
     dashStamina: 3,
     maxDash: 3,
     dashTimer: 0,
@@ -721,6 +1035,7 @@
     empowered: false,
     attackState: 'none',
     comboStage: 0,
+    isDashAttack: false,
     comboResetTimer: 0,
     stateTimer: 0,
     attackAngle: 0,
@@ -732,6 +1047,38 @@
     animTime: 0,
     afterImageTick: 0
   };
+
+  function getCurrentWeapon() {
+    return WEAPONS[player.weaponId] || WEAPONS.katana;
+  }
+
+  function equipWeapon(weaponId) {
+    if (!WEAPONS[weaponId]) return;
+    player.weaponId = weaponId;
+    player.comboStage = 0;
+    player.isDashAttack = false;
+    renderHudWeaponBadge(true);
+  }
+
+  function renderHudWeaponBadge(force = false) {
+    const wep = getCurrentWeapon();
+    if (!force && lastHudWeaponId === wep.id) return;
+    lastHudWeaponId = wep.id;
+
+    if (ui.hudWeaponName) {
+      ui.hudWeaponName.textContent = wep.name;
+      ui.hudWeaponName.style.color = wep.color;
+    }
+    if (ui.hudWeaponIcon && atlas.loaded && atlas.frames.pickups) {
+      const ictx = ui.hudWeaponIcon.getContext('2d');
+      ictx.imageSmoothingEnabled = false;
+      ictx.clearRect(0, 0, ui.hudWeaponIcon.width, ui.hudWeaponIcon.height);
+      const spr = atlas.frames.pickups[wep.iconIndex];
+      if (spr) {
+        ictx.drawImage(spr, 3, 3, 26, 26, 0, 0, 22, 22);
+      }
+    }
+  }
 
   function setInputMode(newMode) {
     if (input.mode === newMode) return;
@@ -748,13 +1095,11 @@
   }
 
   function computeViewScale() {
-    const minDim = Math.min(canvas.width, canvas.height);
-    if (minDim < 500) return 1.0;
     return 1.0;
   }
 
   // --------------------------------------------------------------------------
-  // 7. MOVEMENT & SMART AUTO-AIM
+  // 7. MOVEMENT, FACING & SMART AUTO-AIM
   // --------------------------------------------------------------------------
   function getMovementVector() {
     let mx = (input.keys.KeyD ? 1 : 0) - (input.keys.KeyA ? 1 : 0);
@@ -807,6 +1152,7 @@
     return bestEnemy;
   }
 
+  // Updates player.aimAngle and state.lockedTarget ONLY (does not flip player.facing!)
   function updateAiming() {
     const { mx, my, mag } = getMovementVector();
     if (mag > 0.15) {
@@ -849,19 +1195,39 @@
         cone = 0.45;
       }
 
-      const assistRange = player.empowered ? 440 : 240;
+      const wep = getCurrentWeapon();
+      const assistRange = player.empowered || player.overchargeTimer > 0 ? 440 : Math.max(240, wep.reach[wep.maxStage - 1] + 95);
       const target = findAssistedTarget(baseAngle, assistRange, cone, false);
       state.lockedTarget = target;
       player.aimAngle = target ? Math.atan2(target.y - player.y, target.x - player.x) : baseAngle;
     }
+  }
 
-    if (player.attackState === 'none' && player.dashTimer <= 0) {
-      player.facing = Math.cos(player.aimAngle) >= 0 ? 1 : -1;
+  // Character faces movement direction unless attacking, in which case it faces the attack direction!
+  function updatePlayerFacing() {
+    if (player.attackState !== 'none') {
+      const c = Math.cos(player.attackAngle);
+      if (Math.abs(c) > 0.01) {
+        player.facing = c >= 0 ? 1 : -1;
+      }
+      return;
+    }
+
+    if (player.dashTimer > 0) {
+      if (Math.abs(player.dashDirX) > 0.05) {
+        player.facing = player.dashDirX > 0 ? 1 : -1;
+      }
+      return;
+    }
+
+    const { mx } = getMovementVector();
+    if (Math.abs(mx) > 0.05) {
+      player.facing = mx > 0 ? 1 : -1;
     }
   }
 
   // --------------------------------------------------------------------------
-  // 8. RUN RESET, WAVE SPAWNER & 5 UNIQUE ENEMY CONSTRUCTORS
+  // 8. RUN RESET, 20-LEVEL SPAWNER, PICKUPS & ENEMY/BOSS CONSTRUCTORS
   // --------------------------------------------------------------------------
   function startNewRun(endlessContinue = false, isDebug = false) {
     if (autoFocusTimer) {
@@ -879,11 +1245,15 @@
       player.y = ARENA.h / 2 + 70;
       player.vx = 0;
       player.vy = 0;
+      player.facing = 1;
       player.hp = player.maxHp;
       player.hpTrail = player.maxHp;
       player.blood = 25;
       player.dashStamina = 3;
       player.empowered = false;
+      player.overchargeTimer = 0;
+      equipWeapon('katana');
+
       state.waveIndex = 0;
       state.endless = false;
       state.debugRun = isDebug;
@@ -896,6 +1266,9 @@
       state.comboTimer = 0;
       state.parriesLanded = 0;
       state.kills = 0;
+      state.killsSinceLastDrop = 0;
+      state.lastDroppedWeaponId = '';
+      state.pickups = [];
     } else {
       state.endless = true;
       player.hp = Math.min(player.maxHp, player.hp + 45);
@@ -910,6 +1283,7 @@
     player.hurtFlash = 0;
     player.attackState = 'none';
     player.comboStage = 0;
+    player.isDashAttack = false;
     player.parryTimer = 0;
     player.parryActiveElapsed = 0;
     player.parryDeflectGrace = 0;
@@ -941,6 +1315,7 @@
     ui.endScreen.classList.add('hidden');
     ui.leaderboardScreen.classList.add('hidden');
     ui.hud.classList.remove('hidden');
+    renderHudWeaponBadge(true);
     syncControlOverlays();
 
     beginWave(state.waveIndex);
@@ -954,31 +1329,49 @@
     state.pendingGroups = [];
 
     let def;
-    if (index < WAVES.length) {
-      def = WAVES[index];
+    if (index < CAMPAIGN_LEVELS.length) {
+      def = CAMPAIGN_LEVELS[index];
     } else {
-      const extra = index - WAVES.length + 1;
-      const isBossWave = index % 3 === 1;
+      const extra = index - CAMPAIGN_LEVELS.length + 1;
+      const isBossLevel = (index + 1) % 5 === 0;
+      const bossCycle = ['warden', 'archon', 'twinblade', 'reaper'];
+      const bKind = bossCycle[Math.floor((index - CAMPAIGN_LEVELS.length) / 5) % bossCycle.length];
+      const bossNames = {
+        warden: 'ECLIPSE WARDEN',
+        archon: 'ECLIPSE ARCHON',
+        twinblade: 'ECLIPSE TWIN-BLADE',
+        reaper: 'ECLIPSE REAPER'
+      };
       def = {
-        title: isBossWave ? `ECLIPSE REAPER ${extra}` : `BLOOD MOON ${extra}`,
-        boss: isBossWave,
-        groups: [
-          {
-            delay: 0.4,
-            boss: isBossWave ? 1 : 0,
-            ghoul: 4 + extra,
-            knight: 1 + Math.floor(extra / 2),
-            acolyte: 1 + Math.floor(extra / 2),
-            wraith: 1 + Math.floor(extra / 3)
-          },
-          {
-            delay: 7.0,
-            ghoul: 3 + extra,
-            knight: 2,
-            bomber: 2,
-            wraith: 1
-          }
-        ]
+        title: isBossLevel ? bossNames[bKind] : `BLOOD MOON ${extra}`,
+        boss: isBossLevel,
+        bossKind: isBossLevel ? bKind : null,
+        groups: isBossLevel
+          ? [
+              {
+                delay: 0.4,
+                bossKind: bKind,
+                ghoul: 2 + Math.floor(extra / 3),
+                wraith: 1 + Math.floor(extra / 4),
+                acolyte: 1 + Math.floor(extra / 4)
+              }
+            ]
+          : [
+              {
+                delay: 0.3,
+                ghoul: 4 + Math.floor(extra * 0.6),
+                knight: 2 + Math.floor(extra / 3),
+                acolyte: 2 + Math.floor(extra / 4),
+                wraith: 1 + Math.floor(extra / 3)
+              },
+              {
+                delay: 6.5,
+                ghoul: 3 + Math.floor(extra * 0.5),
+                knight: 2,
+                bomber: 2 + Math.floor(extra / 4),
+                wraith: 2
+              }
+            ]
       };
     }
 
@@ -987,11 +1380,16 @@
     }
 
     state.currentWaveTitle = def.title;
-    const roman = ROMAN_WAVES[index] || String(index + 1);
-    ui.bannerSub.textContent = `WAVE ${roman}`;
+    state.currentWaveIsBoss = Boolean(def.boss);
+    const actNum = Math.floor(index / 5) + 1;
+    ui.bannerSub.textContent = def.boss
+      ? `LEVEL ${index + 1} · BOSS`
+      : state.endless
+      ? `ENDLESS · LEVEL ${index + 1}`
+      : `ACT ${actNum} · LEVEL ${index + 1}`;
     ui.bannerTitle.textContent = def.title;
     ui.waveBanner.classList.remove('hidden');
-    state.waveBannerTimer = 1.8;
+    state.waveBannerTimer = 1.75;
 
     if (!def.boss) {
       ui.bossHud.classList.add('hidden');
@@ -1025,29 +1423,145 @@
     let pending = 0;
     for (const g of state.pendingGroups) {
       if (!g.spawned) {
-        pending += (g.boss || 0) + (g.ghoul || 0) + (g.knight || 0) +
+        pending += (g.bossKind ? 1 : 0) + (g.ghoul || 0) + (g.knight || 0) +
                    (g.acolyte || 0) + (g.bomber || 0) + (g.wraith || 0);
       }
     }
     return state.enemies.length + pending;
   }
 
+  // Rare Pickup Spawner & Collector
+  function pickRandomDropWeaponId() {
+    // Prefer rare weapons different from both currently equipped and most recently dropped
+    const poolFresh = RARE_WEAPON_IDS.filter(
+      (id) => id !== player.weaponId && id !== state.lastDroppedWeaponId
+    );
+    const pool = poolFresh.length > 0
+      ? poolFresh
+      : RARE_WEAPON_IDS.filter((id) => id !== player.weaponId);
+    const chosen = pool[Math.floor(Math.random() * pool.length)] || 'fangs';
+    state.lastDroppedWeaponId = chosen;
+    return chosen;
+  }
+
+  function spawnPickup(itemId, rawX, rawY) {
+    const def = PICKUP_ITEMS[itemId];
+    if (!def) return null;
+
+    let x = clamp(rawX, ARENA.wallPad + 42, ARENA.w - ARENA.wallPad - 42);
+    let y = clamp(rawY, ARENA.wallPad + 42, ARENA.h - ARENA.wallPad - 42);
+    for (const pil of ARENA.pillars) {
+      const dx = x - pil.x;
+      const dy = y - pil.y;
+      const d = Math.hypot(dx, dy);
+      if (d < pil.r + 30) {
+        const ang = d > 0.1 ? Math.atan2(dy, dx) : 0;
+        x = pil.x + Math.cos(ang) * (pil.r + 32);
+        y = pil.y + Math.sin(ang) * (pil.r + 32);
+      }
+    }
+
+    const p = {
+      itemId,
+      def,
+      x,
+      y,
+      grace: 0.45,
+      life: 18.0,
+      maxLife: 18.0,
+      bobSeed: rand(0, TAU)
+    };
+    state.pickups.push(p);
+    sfx.dropSpawn();
+    spawnPixels(x, y - 6, 8, def.color, 130);
+    return p;
+  }
+
+  function maybeDropRareLoot(enemy) {
+    // Act Bosses (Levels 5, 10, 15, and Endless bosses) ALWAYS drop a rare weapon!
+    if (enemy.isBoss) {
+      const isFinalCampaignBoss = !state.endless && state.waveIndex === CAMPAIGN_LEVELS.length - 1;
+      if (!isFinalCampaignBoss) {
+        const wepId = pickRandomDropWeaponId();
+        spawnPickup(wepId, enemy.x, enemy.y);
+        if (player.hp < 70) {
+          spawnPickup('chalice', enemy.x + 48, enemy.y + 10);
+        }
+        state.killsSinceLastDrop = 0;
+      }
+      return;
+    }
+
+    state.killsSinceLastDrop++;
+    if (state.pickups.length >= 2 || state.killsSinceLastDrop < 8) return;
+
+    const baseChance =
+      enemy.type === 'knight'
+        ? 0.085
+        : enemy.type === 'ghoul'
+        ? 0.035
+        : 0.055;
+    const pityTriggered = state.killsSinceLastDrop >= 26 && state.pickups.length === 0;
+
+    if (!pityTriggered && Math.random() > baseChance) return;
+
+    state.killsSinceLastDrop = 0;
+    const rollWeapon = player.weaponId === 'katana' ? Math.random() < 0.75 : Math.random() < 0.62;
+    if (rollWeapon) {
+      spawnPickup(pickRandomDropWeaponId(), enemy.x, enemy.y);
+    } else {
+      const needSustain = player.hp < 72 || player.blood < 45;
+      spawnPickup(needSustain ? 'chalice' : 'signet', enemy.x, enemy.y);
+    }
+  }
+
+  function collectPickup(p) {
+    const def = p.def;
+    if (def.kind === 'weapon') {
+      equipWeapon(def.weaponId);
+      sfx.pickup(true);
+      spawnPixels(p.x, p.y - 8, 12, def.color, 180);
+      spawnText(player.x, player.y - 26, def.fullName, def.color, 12);
+      awardPoints(SCORE_VALUES.pickup, p.x, p.y - 8, false);
+    } else if (def.boonId === 'chalice') {
+      sfx.pickup(false);
+      player.hp = Math.min(player.maxHp, player.hp + 35);
+      player.blood = Math.min(player.maxBlood, player.blood + 50);
+      spawnPixels(p.x, p.y - 8, 10, '#7df4a8', 165);
+      spawnText(player.x, player.y - 26, '+35 HP · +50 BLOOD', '#7df4a8', 12);
+      awardPoints(SCORE_VALUES.pickup, p.x, p.y - 8, false);
+    } else if (def.boonId === 'signet') {
+      sfx.pickup(false);
+      player.overchargeTimer = 9.0;
+      player.dashStamina = player.maxDash;
+      spawnPixels(p.x, p.y - 8, 12, '#f4cc7a', 185);
+      spawnText(player.x, player.y - 26, 'ECLIPSE OVERDRIVE!', '#f4cc7a', 12);
+      awardPoints(SCORE_VALUES.pickup, p.x, p.y - 8, false);
+    }
+  }
+
   function spawnEnemy(type, pos) {
-    const scaleMult = state.endless ? 1 + (state.waveIndex - 4) * 0.15 : 1;
-    const spawnDur = type === 'boss' ? 0.6 : 0.45;
+    // Gentle HP scaling across the 20 campaign levels + Endless
+    const campaignScale = 1 + Math.min(19, state.waveIndex) * 0.025;
+    const endlessScale = state.endless ? 1 + (state.waveIndex - 19) * 0.12 : 1;
+    const scaleMult = campaignScale * endlessScale;
+    const isBossType = type.startsWith('boss');
+    const spawnDur = isBossType ? 0.6 : 0.45;
 
     if (type === 'ghoul') {
-      // 1. GHOUL THRALL — Fast light melee skirmisher (+100 pts)
+      // 1. GHOUL THRALL — Light skirmisher (weight 1.0)
+      const hp = Math.round(42 * scaleMult);
       state.enemies.push({
         type: 'ghoul',
         tier: 'light',
+        weight: 1.0,
         x: pos.x,
         y: pos.y,
         vx: 0,
         vy: 0,
         radius: 14,
-        hp: Math.round(45 * scaleMult),
-        maxHp: Math.round(45 * scaleMult),
+        hp,
+        maxHp: hp,
         speed: rand(174, 198),
         facing: 1,
         spawnTimer: spawnDur,
@@ -1065,17 +1579,19 @@
         strafeSeed: rand(-1, 1)
       });
     } else if (type === 'knight') {
-      // 2. IRON HALBERDIER — Heavy armored corridor charger (+250 pts, pillar-crash stun!)
+      // 2. IRON HALBERDIER — Heavy armored charger (weight 2.8, barely budges on light hits!)
+      const hp = Math.round(112 * scaleMult);
       state.enemies.push({
         type: 'knight',
         tier: 'heavy',
+        weight: 2.8,
         x: pos.x,
         y: pos.y,
         vx: 0,
         vy: 0,
         radius: 18,
-        hp: Math.round(120 * scaleMult),
-        maxHp: Math.round(120 * scaleMult),
+        hp,
+        maxHp: hp,
         speed: 126,
         facing: 1,
         spawnTimer: spawnDur,
@@ -1093,17 +1609,19 @@
         strafeSeed: Math.random() < 0.5 ? -1 : 1
       });
     } else if (type === 'acolyte') {
-      // 3. SANGUINE ACOLYTE — Ranged ritualist assembling 1-3 blood diamonds (+150 pts)
+      // 3. SANGUINE ACOLYTE — Ranged ritualist (weight 1.25)
+      const hp = Math.round(56 * scaleMult);
       state.enemies.push({
         type: 'acolyte',
         tier: 'light',
+        weight: 1.25,
         x: pos.x,
         y: pos.y,
         vx: 0,
         vy: 0,
         radius: 15,
-        hp: Math.round(60 * scaleMult),
-        maxHp: Math.round(60 * scaleMult),
+        hp,
+        maxHp: hp,
         speed: 118,
         facing: 1,
         spawnTimer: spawnDur,
@@ -1122,17 +1640,19 @@
         strafeSeed: Math.random() < 0.5 ? -1 : 1
       });
     } else if (type === 'bomber') {
-      // 4. CINDER ALCHEMIST — Lobs arcing volatile amber flasks + drops unstable bomb on death (+200 pts)
+      // 4. CINDER ALCHEMIST — Mortar grenadier + death bomb (weight 1.45)
+      const hp = Math.round(64 * scaleMult);
       state.enemies.push({
         type: 'bomber',
         tier: 'aoe',
+        weight: 1.45,
         x: pos.x,
         y: pos.y,
         vx: 0,
         vy: 0,
         radius: 16,
-        hp: Math.round(68 * scaleMult),
-        maxHp: Math.round(68 * scaleMult),
+        hp,
+        maxHp: hp,
         speed: 114,
         facing: 1,
         spawnTimer: spawnDur,
@@ -1152,17 +1672,19 @@
         strafeSeed: Math.random() < 0.5 ? -1 : 1
       });
     } else if (type === 'wraith') {
-      // 5. WRAITH STALKER — Shadow-blinks to player's flank, twin cyan X-dagger ambush (+200 pts)
+      // 5. WRAITH STALKER — Agile phantom flanker (weight 0.85, slides furthest on hit)
+      const hp = Math.round(68 * scaleMult);
       state.enemies.push({
         type: 'wraith',
         tier: 'medium',
+        weight: 0.85,
         x: pos.x,
         y: pos.y,
         vx: 0,
         vy: 0,
         radius: 15,
-        hp: Math.round(72 * scaleMult),
-        maxHp: Math.round(72 * scaleMult),
+        hp,
+        maxHp: hp,
         speed: 192,
         facing: 1,
         spawnTimer: spawnDur,
@@ -1180,32 +1702,45 @@
         animTime: rand(0, 5),
         strafeSeed: Math.random() < 0.5 ? -1 : 1
       });
-    } else if (type === 'boss') {
-      // WAVE 5 BOSS — THE SKULL-REAPER (+1000 pts)
-      const hp = Math.round(1150 * scaleMult);
+    } else if (isBossType) {
+      const bossKind = type === 'boss' ? 'reaper' : type.replace('boss_', '');
+      const bossConfigs = {
+        warden:    { title: 'THE IRON WARDEN',     baseHp: 640,  weight: 10.0, speed: 146, radius: 28 },
+        archon:    { title: 'THE BLOOD ARCHON',    baseHp: 780,  weight: 7.5,  speed: 136, radius: 26 },
+        twinblade: { title: 'THE PALE TWIN-BLADE', baseHp: 880,  weight: 6.5,  speed: 195, radius: 26 },
+        reaper:    { title: 'THE SKULL-REAPER',    baseHp: 1020, weight: 9.5,  speed: 158, radius: 30 }
+      };
+      const cfg = bossConfigs[bossKind] || bossConfigs.reaper;
+      const hp = Math.round(cfg.baseHp * endlessScale * (state.waveIndex >= 20 ? 1.25 : 1));
+
       state.enemies.push({
-        type: 'boss',
+        type: `boss_${bossKind}`,
+        bossKind,
+        bossTitle: cfg.title,
         isBoss: true,
         tier: 'heavy',
+        weight: cfg.weight,
         x: pos.x,
         y: pos.y,
         vx: 0,
         vy: 0,
         z: 0,
-        radius: 30,
+        radius: cfg.radius,
         hp,
         maxHp: hp,
         hpTrail: hp,
         enraged: false,
-        speed: 156,
+        speed: cfg.speed,
         facing: 1,
         spawnTimer: spawnDur,
         maxSpawnTimer: spawnDur,
         aiState: 'stalk',
-        aiTimer: 0.8,
+        aiTimer: 0.75,
         windupDuration: 0.64,
-        attackCooldown: 0.8,
+        attackCooldown: 0.75,
         strikeAngle: 0,
+        chainsLeft: 0,
+        beamCount: 3,
         leapTargetX: pos.x,
         leapTargetY: pos.y,
         leapStartX: pos.x,
@@ -1220,6 +1755,8 @@
         hurtFlash: 0,
         animTime: 0
       });
+
+      if (ui.bossName) ui.bossName.textContent = cfg.title;
       ui.bossHud.classList.remove('hidden');
       ui.bossHpFill.style.width = '100%';
       ui.bossHpTrail.style.width = '100%';
@@ -1229,7 +1766,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 9. SIMPLIFIED SCORING, LOW-NOISE PIXEL PARTICLES & COMBAT RESOLUTION
+  // 9. SIMPLIFIED SCORING, LOW-NOISE PIXEL PARTICLES & WEIGHT-BASED KNOCKBACK
   // --------------------------------------------------------------------------
   function addShake(amount) {
     state.shake = Math.max(state.shake, Math.min(6, amount));
@@ -1255,14 +1792,13 @@
       text,
       color,
       size,
-      life: 0.55,
-      maxLife: 0.55
+      life: 0.62,
+      maxLife: 0.62
     });
   }
 
-  // Low-noise crisp integer pixel sparks (capped & clean)
   function spawnPixels(x, y, count, color, speed = 150, angleCenter = null, spread = Math.PI) {
-    if (state.particles.length > 90) count = Math.min(count, 3);
+    if (state.particles.length > 95) count = Math.min(count, 3);
     for (let i = 0; i < count; i++) {
       const ang = angleCenter === null ? rand(0, TAU) : angleCenter + rand(-spread, spread);
       const spd = rand(speed * 0.3, speed);
@@ -1336,12 +1872,16 @@
 
     if (attacker && (!attacker.isBoss || (attacker.staggerImmuneTimer || 0) <= 0)) {
       attacker.aiState = 'stagger';
-      attacker.staggerTimer = attacker.isBoss ? 1.35 : attacker.type === 'wraith' ? 2.6 : 2.1;
-      if (attacker.isBoss) attacker.staggerImmuneTimer = 2.6;
+      attacker.staggerTimer = attacker.isBoss ? 1.4 : attacker.type === 'wraith' ? 2.6 : 2.1;
+      if (attacker.isBoss) {
+        attacker.staggerImmuneTimer = 2.6;
+        attacker.chainsLeft = 0;
+        attacker.smashChainsLeft = 0;
+      }
       attacker.parryable = false;
       attacker.hitDone = true;
       const pushAng = Math.atan2(attacker.y - player.y, attacker.x - player.x);
-      const pushSpd = attacker.isBoss ? 150 : 310;
+      const pushSpd = 260 / Math.sqrt(attacker.weight || 1.0);
       attacker.vx = Math.cos(pushAng) * pushSpd;
       attacker.vy = Math.sin(pushAng) * pushSpd;
     }
@@ -1401,18 +1941,22 @@
 
   function damageEnemy(enemy, rawDamage, knockback, hitAngle, options = {}) {
     if (enemy.dead) return;
+    const wep = getCurrentWeapon();
     const staggeredMult = enemy.aiState === 'stagger' ? (enemy.isBoss ? 1.4 : 1.5) : 1.0;
     const dmg = Math.round(rawDamage * staggeredMult);
     enemy.hp -= dmg;
     enemy.hurtFlash = 0.12;
 
     if (!options.noBloodGain) {
-      player.blood = Math.min(player.maxBlood, player.blood + (options.bloodGain ?? 6));
+      const gain = Math.round((options.bloodGain ?? 6) * wep.bloodMult);
+      player.blood = Math.min(player.maxBlood, player.blood + gain);
     }
 
-    const kbResist = enemy.isBoss ? 0.16 : enemy.type === 'knight' ? 0.5 : 1.0;
-    enemy.vx += Math.cos(hitAngle) * knockback * kbResist;
-    enemy.vy += Math.sin(hitAngle) * knockback * kbResist;
+    // Slight physical knockback scaled inversely by enemy weight!
+    const weight = enemy.weight || 1.0;
+    const pushSpeed = knockback / weight;
+    enemy.vx += Math.cos(hitAngle) * pushSpeed;
+    enemy.vy += Math.sin(hitAngle) * pushSpeed;
 
     if (options.forceStagger && (!enemy.isBoss || enemy.aiState !== 'leap_air')) {
       enemy.aiState = 'stagger';
@@ -1423,13 +1967,21 @@
     const heavy = options.heavy || staggeredMult > 1.0;
     sfx.hit(heavy);
     if (heavy) {
-      addHitstop(0.038);
-      addShake(3.5);
+      addHitstop(0.036);
+      addShake(3.2);
     } else {
-      addHitstop(0.016);
+      addHitstop(0.015);
     }
 
-    spawnPixels(enemy.x, enemy.y - 8, heavy ? 7 : 4, options.cyan ? '#7df4ff' : '#ff4f6d', heavy ? 190 : 135, hitAngle, 0.75);
+    spawnPixels(
+      enemy.x,
+      enemy.y - 8,
+      heavy ? 7 : 4,
+      options.cyan ? '#7df4ff' : options.tintColor || '#ff4f6d',
+      heavy ? 185 : 130,
+      hitAngle,
+      0.75
+    );
     advanceStreak();
 
     if (enemy.hp <= 0) {
@@ -1444,12 +1996,19 @@
     if (enemy.dead) return;
     enemy.dead = true;
     state.kills++;
-    player.blood = Math.min(player.maxBlood, player.blood + (enemy.isBoss ? 50 : 9));
+
+    const wep = getCurrentWeapon();
+    player.blood = Math.min(player.maxBlood, player.blood + Math.round((enemy.isBoss ? 50 : 9) * wep.bloodMult));
+
+    // Sanguine Scythe vampiric life-leech perk
+    if (wep.killHeal > 0 && player.hp < player.maxHp) {
+      const healAmt = enemy.isBoss ? wep.killHeal * 5 : wep.killHeal;
+      player.hp = Math.min(player.maxHp, player.hp + healAmt);
+    }
 
     stampPixelBlood(enemy.x, enemy.y, enemy.isBoss ? 10 : 4);
     spawnPixels(enemy.x, enemy.y - 8, enemy.isBoss ? 22 : 9, '#e02443', enemy.isBoss ? 240 : 165);
 
-    // Cinder Alchemist signature mechanic: drops an unstable volatile flask on death!
     if (enemy.type === 'bomber') {
       state.mortars.push({
         startX: enemy.x,
@@ -1470,6 +2029,7 @@
 
     const basePts = SCORE_VALUES[enemy.type] || 100;
     awardPoints(basePts, enemy.x, enemy.y - 12, true);
+    maybeDropRareLoot(enemy);
 
     if (enemy.isBoss) {
       sfx.bossSlam();
@@ -1477,12 +2037,12 @@
       addShake(6);
       ui.bossHud.classList.add('hidden');
     } else {
-      addHitstop(0.025);
+      addHitstop(0.024);
     }
   }
 
   // --------------------------------------------------------------------------
-  // 10. PLAYER ACTIONS: DASH, PARRY, BLOOD SWEEP, SLASH COMBO & CRIMSON WAVE
+  // 10. PLAYER ACTIONS: DASH, PARRY, BLOOD SWEEP & WEAPON SLASH COMBOS
   // --------------------------------------------------------------------------
   function tryStartDash() {
     if (player.dashStamina < 1 || player.dashTimer > 0) return false;
@@ -1493,6 +2053,7 @@
     player.postDashWindow = 0.22;
     player.iframes = Math.max(player.iframes, 0.24);
     player.attackState = 'none';
+    player.isDashAttack = false;
     player.parryTimer = 0;
     player.parryActiveElapsed = 0;
     input.lmbQueued = 0;
@@ -1507,7 +2068,7 @@
       player.dashDirX = Math.cos(player.aimAngle);
       player.dashDirY = Math.sin(player.aimAngle);
     }
-    player.facing = player.dashDirX >= 0 ? 1 : -1;
+    updatePlayerFacing();
 
     sfx.dash();
     spawnPixels(player.x, player.y, 6, '#e02443', 130, Math.atan2(-player.dashDirY, -player.dashDirX), 0.6);
@@ -1536,11 +2097,11 @@
       const threat = findAssistedTarget(player.aimAngle, 220, Math.PI, true);
       if (threat) {
         player.aimAngle = Math.atan2(threat.y - player.y, threat.x - player.x);
-        player.facing = Math.cos(player.aimAngle) >= 0 ? 1 : -1;
       }
     }
 
     player.attackState = 'none';
+    player.isDashAttack = false;
     player.dashTimer = 0;
     player.parryTimer = 0.28;
     player.parryActiveElapsed = 0;
@@ -1568,6 +2129,7 @@
         p.vx = Math.cos(targetAng) * spd;
         p.vy = Math.sin(targetAng) * spd;
         p.damage = Math.round(p.damage * 3.0);
+        p.knockback = 180;
         p.life = 2.0;
 
         if (player.parryDeflectGrace <= 0) {
@@ -1586,13 +2148,17 @@
   function tryStartBloodSweep() {
     if (player.blood < 50 || player.attackState === 'blood_sweep') return false;
 
+    updateAiming();
     player.blood -= 50;
     player.dashTimer = 0;
     player.parryTimer = 0;
+    player.isDashAttack = false;
+    player.attackAngle = player.aimAngle;
     player.attackState = 'blood_sweep';
     player.stateTimer = 0.36;
     player.iframes = Math.max(player.iframes, 0.4);
     player.hitSet.clear();
+    updatePlayerFacing();
 
     sfx.bloodSweep();
     addHitstop(0.045);
@@ -1607,6 +2173,7 @@
         spinSpeed: 12,
         radius: 86,
         heavy: true,
+        scale: 3,
         life: 0.36,
         maxLife: 0.36
       });
@@ -1638,7 +2205,7 @@
       if (Math.hypot(e.x - player.x, e.y - player.y) <= 176 + e.radius) {
         cleavedCount++;
         const ang = Math.atan2(e.y - player.y, e.x - player.x);
-        damageEnemy(e, 66, 380, ang, {
+        damageEnemy(e, 66, 220, ang, {
           heavy: true,
           forceStagger: !e.isBoss,
           noBloodGain: true
@@ -1654,8 +2221,8 @@
     return true;
   }
 
-  function fireCrimsonWave(angle) {
-    player.empowered = false;
+  function fireCrimsonWave(angle, consumeEmpower = true) {
+    if (consumeEmpower) player.empowered = false;
     sfx.slash(3);
     addShake(3);
 
@@ -1670,13 +2237,34 @@
       vy: Math.sin(angle) * 620,
       angle,
       radius: 28,
-      damage: 56,
-      knockback: 320,
-      life: 1.1,
-      maxLife: 1.1
+      damage: consumeEmpower ? 56 : 38,
+      knockback: 185,
+      life: 1.05,
+      maxLife: 1.05
     });
   }
 
+  function fireWeaponSignatureProjectile(kind, angle, dmg, speed, life, scale = 2) {
+    state.projectiles.push({
+      kind,
+      friendly: true,
+      pierce: true,
+      hitIds: new Set(),
+      x: player.x + Math.cos(angle) * 26,
+      y: player.y + Math.sin(angle) * 26,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      angle,
+      radius: 20,
+      scale,
+      damage: dmg,
+      knockback: 135,
+      life,
+      maxLife: life
+    });
+  }
+
+  // Starts a stationary/non-lunging melee swing facing the attack direction!
   function tryStartSlash() {
     if (player.attackState === 'windup' || player.attackState === 'active' || player.attackState === 'blood_sweep') {
       return false;
@@ -1689,86 +2277,175 @@
     }
 
     updateAiming();
+    const wep = getCurrentWeapon();
     player.parryTimer = 0;
     player.parryActiveElapsed = 0;
     input.freshSlashQueued = 0;
     const angle = player.aimAngle;
     player.attackAngle = angle;
-    player.facing = Math.cos(angle) >= 0 ? 1 : -1;
     player.hitSet.clear();
 
+    // Post-dash strike: stops dash cleanly in place (NO forward lunge velocity!)
     if (player.dashTimer > 0 || player.postDashWindow > 0) {
       player.dashTimer = 0;
       player.postDashWindow = 0;
-      player.comboStage = 4;
+      player.vx = 0;
+      player.vy = 0;
+      player.isDashAttack = true;
+      player.comboStage = 1;
       player.attackState = 'active';
-      player.stateTimer = 0.16;
-      player.vx = Math.cos(angle) * 620;
-      player.vy = Math.sin(angle) * 620;
+      player.stateTimer = 0.14;
+      updatePlayerFacing();
 
-      sfx.slash(2);
+      sfx.slash(2, wep.pitch);
       state.slashArcs.push({
         x: player.x,
         y: player.y,
         followPlayer: true,
         isThrust: true,
+        tint: wep.id === 'glaive' ? 'violet' : wep.id === 'fangs' ? 'cyan' : null,
+        scale: wep.id === 'glaive' || wep.id === 'greatsword' ? 3 : 2,
         angle,
-        radius: 44,
+        radius: wep.dashReach * 0.44,
         life: 0.17,
         maxLife: 0.17
       });
 
-      if (player.empowered) fireCrimsonWave(angle);
+      if (wep.id === 'glaive') {
+        fireWeaponSignatureProjectile('glaive_lance', angle, 34, 560, 0.72, 2);
+      }
+      if (player.empowered) fireCrimsonWave(angle, true);
+      else if (player.overchargeTimer > 0) fireCrimsonWave(angle, false);
       return true;
     }
 
-    if (player.comboResetTimer > 0 && player.comboStage >= 1 && player.comboStage < 3) {
+    player.isDashAttack = false;
+    if (player.comboResetTimer > 0 && player.comboStage >= 1 && player.comboStage < wep.maxStage) {
       player.comboStage++;
     } else {
       player.comboStage = 1;
     }
 
-    const st = player.comboStage;
+    const idx = player.comboStage - 1;
     player.attackState = 'windup';
-    player.stateTimer = st === 1 ? 0.045 : st === 2 ? 0.06 : 0.1;
+    player.stateTimer = wep.windup[idx];
+    updatePlayerFacing();
 
     if (player.empowered) {
-      fireCrimsonWave(angle);
+      fireCrimsonWave(angle, true);
+    } else if (player.overchargeTimer > 0) {
+      fireCrimsonWave(angle, false);
     }
     return true;
   }
 
+  // Activates the swing hitbox & weapon-specific pixel VFX WITHOUT moving player forward!
   function activatePlayerSlashHitbox() {
+    const wep = getCurrentWeapon();
     const st = player.comboStage;
+    const isFinisher = st === wep.maxStage;
     const ang = player.attackAngle;
-    sfx.slash(st === 4 ? 2 : st);
 
-    const lunge = st === 1 ? 180 : st === 2 ? 230 : 420;
-    player.vx = Math.cos(ang) * lunge;
-    player.vy = Math.sin(ang) * lunge;
+    sfx.slash(isFinisher ? 3 : st, wep.pitch);
+    if (isFinisher) addShake(wep.id === 'greatsword' ? 4.5 : 3);
 
-    if (st === 3) addShake(4);
+    if (wep.id === 'fangs' && isFinisher) {
+      // Twin Shade Fangs 4th-hit X-cross finisher + phantom wave!
+      for (const off of [-0.32, 0.32]) {
+        state.slashArcs.push({
+          x: player.x,
+          y: player.y,
+          followPlayer: true,
+          angle: ang + off,
+          flipY: off < 0 ? -1 : 1,
+          tint: 'cyan',
+          scale: 2,
+          radius: 48,
+          heavy: true,
+          life: 0.18,
+          maxLife: 0.18
+        });
+      }
+      fireWeaponSignatureProjectile('crimson_wave', ang, 30, 580, 0.42, 2);
+    } else if (wep.id === 'scythe') {
+      // Sanguine Scythe wide reaping double-crescent!
+      for (const off of [-0.42, 0.42]) {
+        state.slashArcs.push({
+          x: player.x,
+          y: player.y,
+          followPlayer: true,
+          angle: ang + off,
+          flipY: st === 2 ? -1 : 1,
+          scale: isFinisher ? 3 : 2,
+          radius: isFinisher ? 58 : 48,
+          heavy: isFinisher,
+          life: isFinisher ? 0.23 : 0.17,
+          maxLife: isFinisher ? 0.23 : 0.17
+        });
+      }
+    } else if (wep.id === 'glaive' && st === 1) {
+      // Eclipse Glaive long surgical spear-thrust on stage 1
+      state.slashArcs.push({
+        x: player.x,
+        y: player.y,
+        followPlayer: true,
+        isThrust: true,
+        tint: 'violet',
+        scale: 3,
+        angle: ang,
+        radius: 62,
+        life: 0.17,
+        maxLife: 0.17
+      });
+    } else {
+      state.slashArcs.push({
+        x: player.x,
+        y: player.y,
+        followPlayer: true,
+        angle: ang,
+        flipY: st % 2 === 0 ? -1 : 1,
+        tint: wep.id === 'fangs' ? 'cyan' : wep.id === 'glaive' ? 'violet' : null,
+        scale: wep.id === 'greatsword' ? 3 : isFinisher ? 3 : 2,
+        radius: wep.reach[st - 1] * 0.48,
+        heavy: wep.id === 'greatsword' || isFinisher,
+        life: isFinisher ? 0.22 : 0.16,
+        maxLife: isFinisher ? 0.22 : 0.16
+      });
+    }
 
-    state.slashArcs.push({
-      x: player.x,
-      y: player.y,
-      followPlayer: true,
-      angle: ang,
-      flipY: st === 2 ? -1 : 1,
-      radius: st === 1 ? 40 : st === 2 ? 46 : 56,
-      heavy: st === 3,
-      life: st === 3 ? 0.22 : 0.16,
-      maxLife: st === 3 ? 0.22 : 0.16
-    });
+    if (wep.id === 'glaive' && isFinisher) {
+      fireWeaponSignatureProjectile('glaive_lance', ang, 38, 560, 0.8, 2);
+    }
+
+    if (wep.id === 'greatsword' && isFinisher) {
+      const ix = player.x + Math.cos(ang) * 56;
+      const iy = player.y + Math.sin(ang) * 56;
+      state.shockwaves.push({
+        x: ix,
+        y: iy,
+        r: 14,
+        maxR: 86,
+        color: '#f4cc7a',
+        width: 2,
+        life: 0.22,
+        maxLife: 0.22,
+        friendly: true,
+        damage: 0
+      });
+    }
   }
 
   function evaluateActiveMeleeHits() {
-    const st = player.comboStage;
+    const wep = getCurrentWeapon();
     const ang = player.attackAngle;
-    const reach = st === 1 ? 82 : st === 2 ? 96 : st === 3 ? 116 : 110;
-    const halfArc = st === 1 ? 1.1 : st === 2 ? 1.45 : st === 3 ? 1.7 : 0.7;
-    const dmg = st === 1 ? 20 : st === 2 ? 28 : st === 3 ? 46 : 34;
-    const kb = st === 1 ? 170 : st === 2 ? 230 : st === 3 ? 390 : 270;
+    const isDash = player.isDashAttack;
+    const idx = clamp(player.comboStage - 1, 0, wep.maxStage - 1);
+    const isFinisher = !isDash && player.comboStage === wep.maxStage;
+
+    const reach = isDash ? wep.dashReach : wep.reach[idx];
+    const halfArc = isDash ? wep.dashArc : wep.halfArc[idx];
+    const dmg = isDash ? wep.dashDmg : wep.dmg[idx];
+    const kb = isDash ? wep.dashKb : wep.kb[idx];
 
     for (const e of state.enemies) {
       if (e.dead || player.hitSet.has(e)) continue;
@@ -1783,28 +2460,29 @@
       if (dist < e.radius + 18 || diff <= halfArc) {
         player.hitSet.add(e);
         damageEnemy(e, dmg, kb, ang, {
-          heavy: st === 3 || st === 4,
-          forceStagger: st === 3 && !e.isBoss,
-          bloodGain: st === 3 ? 10 : st === 4 ? 9 : 6
+          heavy: isFinisher || isDash || wep.id === 'greatsword',
+          forceStagger: (isFinisher || (wep.id === 'greatsword' && player.comboStage >= 2)) && !e.isBoss,
+          bloodGain: isFinisher ? 10 : isDash ? 9 : 6,
+          tintColor: wep.color
         });
       }
     }
 
-    if (st === 3) {
+    if (isFinisher || wep.breakProjectilesAll) {
       for (const p of state.projectiles) {
         if (p.friendly || p.dead) continue;
         const dx = p.x - player.x;
         const dy = p.y - player.y;
         if (Math.hypot(dx, dy) <= reach + 14 && Math.abs(normAngle(Math.atan2(dy, dx) - ang)) <= halfArc) {
           p.dead = true;
-          spawnPixels(p.x, p.y, 4, '#ff4f6d', 110);
+          spawnPixels(p.x, p.y, 4, wep.color, 110);
         }
       }
     }
   }
 
   // --------------------------------------------------------------------------
-  // 11. COLLISIONS & AI FOR ALL 5 ENEMY ARCHETYPES + SKULL-REAPER BOSS
+  // 11. COLLISIONS & AI FOR 5 ENEMY ARCHETYPES + 4 DISTINCT ACT BOSSES
   // --------------------------------------------------------------------------
   function resolveArenaBoundsAndPillars(ent) {
     const minX = ARENA.wallPad + ent.radius;
@@ -1851,8 +2529,12 @@
         continue;
       }
 
-      if (e.isBoss) updateBossAI(e, dt);
-      else if (e.type === 'ghoul') updateGhoulAI(e, dt);
+      if (e.isBoss) {
+        if (e.bossKind === 'warden') updateWardenBossAI(e, dt);
+        else if (e.bossKind === 'archon') updateArchonBossAI(e, dt);
+        else if (e.bossKind === 'twinblade') updateTwinbladeBossAI(e, dt);
+        else updateReaperBossAI(e, dt);
+      } else if (e.type === 'ghoul') updateGhoulAI(e, dt);
       else if (e.type === 'knight') updateKnightAI(e, dt);
       else if (e.type === 'acolyte') updateAcolyteAI(e, dt);
       else if (e.type === 'bomber') updateBomberAI(e, dt);
@@ -1882,23 +2564,25 @@
 
       const hitPillar = resolveArenaBoundsAndPillars(e);
 
-      // Iron Halberdier signature counterplay: crashing charge into a pillar stuns him!
-      if (hitPillar && e.type === 'knight' && e.aiState === 'strike') {
+      // Pillar-crash stun counterplay for Iron Halberdier AND Level 5 Boss (The Iron Warden)!
+      if (hitPillar && ((e.type === 'knight' && e.aiState === 'strike') || (e.bossKind === 'warden' && e.aiState === 'charge_act'))) {
+        const crashDmg = e.isBoss ? 48 : 30;
         e.aiState = 'stagger';
-        e.staggerTimer = 2.1;
+        e.staggerTimer = e.isBoss ? 2.0 : 2.1;
+        e.chainsLeft = 0;
         e.parryable = false;
-        e.vx = -e.vx * 0.35;
-        e.vy = -e.vy * 0.35;
-        e.hp -= 30;
+        e.vx = -e.vx * 0.3;
+        e.vy = -e.vy * 0.3;
+        e.hp -= crashDmg;
         e.hurtFlash = 0.16;
-        sfx.hit(true);
-        addShake(4);
-        spawnPixels(e.x, e.y, 8, '#f4cc7a', 160);
-        spawnText(e.x, e.y - 22, 'CRASH -30', '#f4cc7a', 12);
+        sfx.bossSlam();
+        addShake(5);
+        spawnPixels(e.x, e.y, 10, '#f4cc7a', 175);
+        spawnText(e.x, e.y - 24, `CRASH -${crashDmg}`, '#f4cc7a', 12);
         if (e.hp <= 0) killEnemy(e);
       }
 
-      if (e.parryable && Math.hypot(e.x - player.x, e.y - player.y) < 245) {
+      if (e.parryable && Math.hypot(e.x - player.x, e.y - player.y) < 250) {
         anyParryWindowNear = true;
       }
     }
@@ -1913,7 +2597,7 @@
     state.enemies = state.enemies.filter((e) => !e.dead);
   }
 
-  // 1. Ghoul Thrall (Light melee skirmisher)
+  // 1. Ghoul Thrall
   function updateGhoulAI(e, dt) {
     const dx = player.x - e.x;
     const dy = player.y - e.y;
@@ -1974,7 +2658,7 @@
     }
   }
 
-  // 2. Iron Halberdier (Heavy armored charger)
+  // 2. Iron Halberdier
   function updateKnightAI(e, dt) {
     const dx = player.x - e.x;
     const dy = player.y - e.y;
@@ -2021,7 +2705,7 @@
       e.aiTimer -= dt;
       if (!e.hitDone && dist <= e.radius + player.radius + 22) {
         e.hitDone = true;
-        damagePlayer(25, e.x, e.y, true, e);
+        damagePlayer(24, e.x, e.y, true, e);
       }
       if (e.aiTimer <= 0) {
         e.parryable = false;
@@ -2035,7 +2719,7 @@
     }
   }
 
-  // 3. Sanguine Acolyte (Assembles 1-3 visible blood diamonds above staff, then fires)
+  // 3. Sanguine Acolyte
   function updateAcolyteAI(e, dt) {
     const dx = player.x - e.x;
     const dy = player.y - e.y;
@@ -2065,7 +2749,7 @@
         e.aiState = 'windup';
         e.windupDuration = 0.72;
         e.aiTimer = 0.72;
-        e.volleyCount = state.waveIndex >= 3 ? 3 : state.waveIndex === 2 ? 2 : 1;
+        e.volleyCount = state.waveIndex >= 11 ? 3 : state.waveIndex >= 5 ? 2 : 1;
         e.strikeAngle = toPlayer;
       }
     } else if (e.aiState === 'windup') {
@@ -2098,7 +2782,7 @@
     }
   }
 
-  // 4. Cinder Alchemist (Lobs arcing volatile mortar flasks; unparryable amber zone)
+  // 4. Cinder Alchemist
   function updateBomberAI(e, dt) {
     const dx = player.x - e.x;
     const dy = player.y - e.y;
@@ -2163,7 +2847,7 @@
     }
   }
 
-  // 5. Wraith Stalker (Shadow-blinks behind/beside player, twin cyan X-dagger scissor strike)
+  // 5. Wraith Stalker
   function updateWraithAI(e, dt) {
     const dx = player.x - e.x;
     const dy = player.y - e.y;
@@ -2185,7 +2869,6 @@
       e.x += Math.cos(flank) * e.speed * dt;
       e.y += Math.sin(flank) * e.speed * dt;
 
-      // Shadow-blink to player's flank when ready!
       if (e.blinkCooldown <= 0 && dist > 110 && dist < 380) {
         const oldX = e.x;
         const oldY = e.y;
@@ -2254,40 +2937,563 @@
     }
   }
 
-  // Wave 5 Boss: The Skull-Reaper
-  function updateBossAI(b, dt) {
+  function triggerBossEnrageBurst(b, speedNew, spawns) {
+    b.enraged = true;
+    b.speed = speedNew;
+    if (b.aiState === 'stagger') {
+      b.aiState = 'stalk';
+      b.staggerTimer = 0;
+      b.attackCooldown = 0.55;
+    }
+    b.staggerImmuneTimer = Math.max(b.staggerImmuneTimer, 1.4);
+    sfx.bloodSweep();
+    addShake(5);
+
+    const pd = Math.hypot(player.x - b.x, player.y - b.y);
+    if (pd < 135 && pd > 1) {
+      const pa = Math.atan2(player.y - b.y, player.x - b.x);
+      player.vx += Math.cos(pa) * 290;
+      player.vy += Math.sin(pa) * 290;
+    }
+    state.shockwaves.push({
+      x: b.x,
+      y: b.y,
+      r: 22,
+      maxR: 205,
+      color: '#e02443',
+      width: 3,
+      life: 0.4,
+      maxLife: 0.4,
+      friendly: true
+    });
+    for (const sp of spawns) {
+      spawnEnemy(sp, pickPerimeterSpawn());
+    }
+  }
+
+  // LEVEL 5 BOSS — THE IRON WARDEN (Chained Bull-Charges, Pillar-Crash Counterplay, Shield Shockwave, Lance Sweep)
+  function updateWardenBossAI(b, dt) {
+    b.hpTrail = lerp(b.hpTrail, Math.max(0, b.hp), Math.min(1, dt * 4.5));
+    if (!b.enraged && b.hp <= b.maxHp * 0.5) {
+      triggerBossEnrageBurst(b, 174, ['knight', 'ghoul']);
+    }
+
+    const dx = player.x - b.x;
+    const dy = player.y - b.y;
+    const dist = Math.hypot(dx, dy);
+    const toPlayer = Math.atan2(dy, dx);
+
+    if (b.aiState === 'stagger') {
+      b.parryable = false;
+      b.staggerTimer -= dt;
+      if (b.staggerTimer <= 0) {
+        b.aiState = 'stalk';
+        b.attackCooldown = 0.5;
+      }
+      return;
+    }
+
+    if (b.aiState === 'stalk') {
+      b.facing = dx >= 0 ? 1 : -1;
+      b.x += Math.cos(toPlayer) * b.speed * dt;
+      b.y += Math.sin(toPlayer) * b.speed * dt;
+
+      if (b.attackCooldown <= 0) {
+        const pool = ['charge', 'sweep', 'slam'].filter((m) => m !== b.lastMove);
+        const pick = dist > 230 ? 'charge' : pool[Math.floor(Math.random() * pool.length)];
+        b.lastMove = pick;
+        sfx.heavyWarn();
+
+        if (pick === 'charge') {
+          b.aiState = 'charge_windup';
+          b.chainsLeft = b.enraged ? 3 : 2;
+          b.windupDuration = b.enraged ? 0.56 : 0.68;
+          b.aiTimer = b.windupDuration;
+          b.strikeAngle = toPlayer;
+          b.hitDone = false;
+        } else if (pick === 'sweep') {
+          b.aiState = 'sweep_windup';
+          b.windupDuration = b.enraged ? 0.52 : 0.64;
+          b.aiTimer = b.windupDuration;
+          b.strikeAngle = toPlayer;
+          b.hitDone = false;
+        } else {
+          b.aiState = 'slam_windup';
+          b.windupDuration = b.enraged ? 0.56 : 0.68;
+          b.aiTimer = b.windupDuration;
+          b.hitDone = false;
+        }
+      }
+    } else if (b.aiState === 'charge_windup') {
+      b.aiTimer -= dt;
+      if (b.aiTimer > 0.24) {
+        b.strikeAngle = toPlayer;
+        b.facing = dx >= 0 ? 1 : -1;
+      }
+      b.parryable = b.aiTimer < 0.26;
+      if (b.aiTimer <= 0) {
+        b.aiState = 'charge_act';
+        b.aiTimer = 0.28;
+        b.parryable = true;
+        b.hitDone = false;
+        b.vx = Math.cos(b.strikeAngle) * 760;
+        b.vy = Math.sin(b.strikeAngle) * 760;
+        sfx.dash();
+      }
+    } else if (b.aiState === 'charge_act') {
+      b.aiTimer -= dt;
+      if (!b.hitDone && dist <= b.radius + player.radius + 22) {
+        b.hitDone = true;
+        damagePlayer(24, b.x, b.y, true, b);
+      }
+      if (b.aiTimer <= 0) {
+        b.parryable = false;
+        b.chainsLeft--;
+        if (b.chainsLeft > 0) {
+          b.aiState = 'charge_windup';
+          b.windupDuration = 0.44;
+          b.aiTimer = 0.44;
+          b.strikeAngle = toPlayer;
+          b.hitDone = false;
+        } else {
+          b.aiState = 'recover';
+          b.aiTimer = 0.62;
+        }
+      }
+    } else if (b.aiState === 'sweep_windup') {
+      b.aiTimer -= dt;
+      if (b.aiTimer > 0.22) {
+        b.strikeAngle = toPlayer;
+        b.facing = dx >= 0 ? 1 : -1;
+      }
+      b.parryable = b.aiTimer < 0.26;
+      if (b.aiTimer <= 0) {
+        b.aiState = 'sweep_act';
+        b.aiTimer = 0.3;
+        b.parryable = true;
+        sfx.slash(3);
+        const count = b.enraged ? 4 : 3;
+        for (let k = 0; k < count; k++) {
+          const ang = b.strikeAngle + (k - (count - 1) / 2) * 0.3;
+          state.projectiles.push({
+            kind: 'boss_wave',
+            friendly: false,
+            owner: b,
+            x: b.x + Math.cos(ang) * 30,
+            y: b.y + Math.sin(ang) * 30,
+            vx: Math.cos(ang) * 330,
+            vy: Math.sin(ang) * 330,
+            angle: ang,
+            radius: 15,
+            damage: 20,
+            life: 2.5,
+            maxLife: 2.5
+          });
+        }
+      }
+    } else if (b.aiState === 'sweep_act') {
+      b.aiTimer -= dt;
+      if (!b.hitDone && dist <= b.radius + player.radius + 48) {
+        b.hitDone = true;
+        damagePlayer(22, b.x, b.y, true, b);
+      }
+      if (b.aiTimer <= 0) {
+        b.parryable = false;
+        b.aiState = 'recover';
+        b.aiTimer = 0.56;
+      }
+    } else if (b.aiState === 'slam_windup') {
+      b.aiTimer -= dt;
+      b.parryable = b.aiTimer < 0.26;
+      if (b.aiTimer <= 0) {
+        b.parryable = false;
+        sfx.bossSlam();
+        addShake(5);
+        if (dist <= 82) {
+          damagePlayer(24, b.x, b.y, true, b);
+        }
+        state.shockwaves.push({
+          x: b.x,
+          y: b.y,
+          r: 28,
+          maxR: b.enraged ? 225 : 185,
+          color: '#ff4f6d',
+          width: 3,
+          life: 0.48,
+          maxLife: 0.48,
+          friendly: false,
+          owner: b,
+          damage: 16,
+          hitPlayer: false
+        });
+        b.aiState = 'recover';
+        b.aiTimer = 0.6;
+      }
+    } else if (b.aiState === 'recover') {
+      b.aiTimer -= dt;
+      if (b.aiTimer <= 0) {
+        b.aiState = 'stalk';
+        b.attackCooldown = b.enraged ? 0.5 : 0.78;
+      }
+    }
+  }
+
+  // LEVEL 10 BOSS — THE BLOOD ARCHON (Sanctum Blink + Blood-Eclipse Ring, Cinder-Sun Rain, Triple Eclipse Beams)
+  function updateArchonBossAI(b, dt) {
+    b.hpTrail = lerp(b.hpTrail, Math.max(0, b.hp), Math.min(1, dt * 4.5));
+    if (!b.enraged && b.hp <= b.maxHp * 0.5) {
+      triggerBossEnrageBurst(b, 162, ['acolyte', 'acolyte']);
+    }
+
+    const dx = player.x - b.x;
+    const dy = player.y - b.y;
+    const dist = Math.hypot(dx, dy);
+    const toPlayer = Math.atan2(dy, dx);
+
+    if (b.aiState === 'stagger') {
+      b.parryable = false;
+      b.staggerTimer -= dt;
+      if (b.staggerTimer <= 0) {
+        b.aiState = 'stalk';
+        b.attackCooldown = 0.5;
+      }
+      return;
+    }
+
+    b.facing = dx >= 0 ? 1 : -1;
+
+    if (b.aiState === 'stalk') {
+      // Keeps medium sanctum distance while orbiting smoothly
+      let radial = 0;
+      if (dist < 200) radial = -0.8;
+      else if (dist > 310) radial = 0.9;
+      const mx = Math.cos(toPlayer) * radial - Math.sin(toPlayer) * 0.75;
+      const my = Math.sin(toPlayer) * radial + Math.cos(toPlayer) * 0.75;
+      const len = Math.hypot(mx, my) || 1;
+      b.x += (mx / len) * b.speed * dt;
+      b.y += (my / len) * b.speed * dt;
+
+      if (b.attackCooldown <= 0) {
+        const pool = ['nova', 'beams', 'rain'].filter((m) => m !== b.lastMove);
+        const pick = pool[Math.floor(Math.random() * pool.length)];
+        b.lastMove = pick;
+
+        if (pick === 'nova') {
+          // Teleport near sanctum center or opposite side before casting Eclipse Ring!
+          const oldX = b.x;
+          const oldY = b.y;
+          const spots = [
+            { x: ARENA.w * 0.5, y: ARENA.h * 0.5 },
+            { x: ARENA.w * 0.34, y: ARENA.h * 0.5 },
+            { x: ARENA.w * 0.66, y: ARENA.h * 0.5 }
+          ];
+          spots.sort((s1, s2) => Math.abs(Math.hypot(s1.x - player.x, s1.y - player.y) - 210) - Math.abs(Math.hypot(s2.x - player.x, s2.y - player.y) - 210));
+          b.x = spots[0].x;
+          b.y = spots[0].y;
+          state.blinkTrails.push({ x0: oldX, y0: oldY - 18, x1: b.x, y1: b.y - 18, life: 0.32, maxLife: 0.32 });
+          spawnPixels(oldX, oldY - 16, 8, '#ff4f6d', 140);
+          spawnPixels(b.x, b.y - 16, 8, '#f4cc7a', 140);
+          sfx.blink();
+
+          b.aiState = 'nova_windup';
+          b.windupDuration = b.enraged ? 0.56 : 0.68;
+          b.aiTimer = b.windupDuration;
+        } else if (pick === 'beams') {
+          sfx.heavyWarn();
+          b.aiState = 'beam_windup';
+          b.beamCount = b.enraged ? 5 : 3;
+          b.windupDuration = b.enraged ? 0.6 : 0.72;
+          b.aiTimer = b.windupDuration;
+          b.strikeAngle = toPlayer;
+        } else {
+          sfx.heavyWarn();
+          b.aiState = 'rain_windup';
+          b.windupDuration = 0.55;
+          b.aiTimer = 0.55;
+        }
+      }
+    } else if (b.aiState === 'nova_windup') {
+      b.aiTimer -= dt;
+      b.parryable = b.aiTimer < 0.24;
+      if (b.aiTimer <= 0) {
+        b.parryable = false;
+        sfx.bloodSweep();
+        const count = b.enraged ? 12 : 8;
+        const rotOffset = state.time * 0.7;
+        for (let k = 0; k < count; k++) {
+          const ang = rotOffset + (k * TAU) / count;
+          state.projectiles.push({
+            kind: 'orb',
+            friendly: false,
+            owner: b,
+            x: b.x + Math.cos(ang) * 26,
+            y: b.y + Math.sin(ang) * 26,
+            vx: Math.cos(ang) * 265,
+            vy: Math.sin(ang) * 265,
+            angle: ang,
+            radius: 11,
+            damage: 17,
+            life: 3.1,
+            maxLife: 3.1
+          });
+        }
+        b.aiState = 'recover';
+        b.aiTimer = 0.62;
+      }
+    } else if (b.aiState === 'beam_windup') {
+      b.aiTimer -= dt;
+      if (b.aiTimer > 0.22) b.strikeAngle = toPlayer;
+      b.parryable = b.aiTimer < 0.24;
+      if (b.aiTimer <= 0) {
+        b.parryable = false;
+        sfx.slash(3);
+        const count = b.beamCount || 3;
+        for (let k = 0; k < count; k++) {
+          const ang = b.strikeAngle + (k - (count - 1) / 2) * 0.24;
+          state.projectiles.push({
+            kind: 'boss_wave',
+            friendly: false,
+            owner: b,
+            x: b.x + Math.cos(ang) * 28,
+            y: b.y + Math.sin(ang) * 28,
+            vx: Math.cos(ang) * 410,
+            vy: Math.sin(ang) * 410,
+            angle: ang,
+            radius: 16,
+            damage: 22,
+            life: 2.6,
+            maxLife: 2.6
+          });
+        }
+        b.aiState = 'recover';
+        b.aiTimer = 0.58;
+      }
+    } else if (b.aiState === 'rain_windup') {
+      b.aiTimer -= dt;
+      if (b.aiTimer <= 0) {
+        const count = b.enraged ? 4 : 3;
+        for (let k = 0; k < count; k++) {
+          const ang = (k * TAU) / count + rand(-0.3, 0.3);
+          const distOff = k === 0 ? 18 : rand(75, 130);
+          const tx = clamp(player.x + Math.cos(ang) * distOff, ARENA.wallPad + 54, ARENA.w - ARENA.wallPad - 54);
+          const ty = clamp(player.y + Math.sin(ang) * distOff, ARENA.wallPad + 54, ARENA.h - ARENA.wallPad - 54);
+          state.mortars.push({
+            startX: b.x,
+            startY: b.y - 24,
+            x: b.x,
+            y: b.y - 24,
+            targetX: tx,
+            targetY: ty,
+            z: 20,
+            elapsed: -k * 0.12,
+            duration: 0.9,
+            blastRadius: 64,
+            playerDamage: 20,
+            enemyDamage: 0,
+            droppedOnDeath: false
+          });
+        }
+        b.aiState = 'recover';
+        b.aiTimer = 0.65;
+      }
+    } else if (b.aiState === 'recover') {
+      b.aiTimer -= dt;
+      if (b.aiTimer <= 0) {
+        b.aiState = 'stalk';
+        b.attackCooldown = b.enraged ? 0.52 : 0.8;
+      }
+    }
+  }
+
+  // LEVEL 15 BOSS — THE PALE TWIN-BLADE (Chained Phantom Flank Blinks, Criss-Cross Crescent Fan, Razor X-Dash)
+  function updateTwinbladeBossAI(b, dt) {
+    b.hpTrail = lerp(b.hpTrail, Math.max(0, b.hp), Math.min(1, dt * 4.5));
+    if (!b.enraged && b.hp <= b.maxHp * 0.5) {
+      triggerBossEnrageBurst(b, 224, ['wraith', 'wraith']);
+    }
+
+    const dx = player.x - b.x;
+    const dy = player.y - b.y;
+    const dist = Math.hypot(dx, dy);
+    const toPlayer = Math.atan2(dy, dx);
+
+    if (b.aiState === 'stagger') {
+      b.parryable = false;
+      b.staggerTimer -= dt;
+      if (b.staggerTimer <= 0) {
+        b.aiState = 'stalk';
+        b.attackCooldown = 0.45;
+      }
+      return;
+    }
+
+    if (b.aiState === 'stalk') {
+      b.facing = dx >= 0 ? 1 : -1;
+      const flank = toPlayer + Math.sin(b.animTime * 2.5) * 0.65;
+      b.x += Math.cos(flank) * b.speed * dt;
+      b.y += Math.sin(flank) * b.speed * dt;
+
+      if (b.attackCooldown <= 0) {
+        const pool = ['flurry', 'fan', 'xdash'].filter((m) => m !== b.lastMove);
+        const pick = pool[Math.floor(Math.random() * pool.length)];
+        b.lastMove = pick;
+
+        if (pick === 'flurry') {
+          b.chainsLeft = b.enraged ? 3 : 2;
+          performTwinbladeBlink(b);
+        } else if (pick === 'fan') {
+          sfx.heavyWarn();
+          b.aiState = 'sweep_windup';
+          b.windupDuration = b.enraged ? 0.5 : 0.6;
+          b.aiTimer = b.windupDuration;
+          b.strikeAngle = toPlayer;
+          b.hitDone = false;
+        } else {
+          sfx.heavyWarn();
+          b.aiState = 'charge_windup';
+          b.chainsLeft = 1;
+          b.windupDuration = b.enraged ? 0.5 : 0.62;
+          b.aiTimer = b.windupDuration;
+          b.strikeAngle = toPlayer;
+          b.hitDone = false;
+        }
+      }
+    } else if (b.aiState === 'flurry_windup') {
+      b.aiTimer -= dt;
+      if (b.aiTimer > 0.22) {
+        b.strikeAngle = toPlayer;
+        b.facing = dx >= 0 ? 1 : -1;
+      }
+      b.parryable = b.aiTimer < 0.25;
+      if (b.aiTimer <= 0) {
+        b.aiState = 'flurry_act';
+        b.aiTimer = 0.2;
+        b.parryable = true;
+        b.hitDone = false;
+        b.vx = Math.cos(b.strikeAngle) * 580;
+        b.vy = Math.sin(b.strikeAngle) * 580;
+        sfx.slash(2, 1.25);
+      }
+    } else if (b.aiState === 'flurry_act') {
+      b.aiTimer -= dt;
+      if (!b.hitDone && dist <= b.radius + player.radius + 32) {
+        b.hitDone = true;
+        damagePlayer(22, b.x, b.y, true, b);
+      }
+      if (b.aiTimer <= 0) {
+        b.parryable = false;
+        b.chainsLeft--;
+        if (b.chainsLeft > 0) {
+          performTwinbladeBlink(b);
+        } else {
+          b.aiState = 'recover';
+          b.aiTimer = 0.6;
+        }
+      }
+    } else if (b.aiState === 'sweep_windup') {
+      b.aiTimer -= dt;
+      if (b.aiTimer > 0.2) {
+        b.strikeAngle = toPlayer;
+        b.facing = dx >= 0 ? 1 : -1;
+      }
+      b.parryable = b.aiTimer < 0.24;
+      if (b.aiTimer <= 0) {
+        b.aiState = 'sweep_act';
+        b.aiTimer = 0.26;
+        b.parryable = true;
+        sfx.slash(3, 1.18);
+        const count = b.enraged ? 5 : 4;
+        for (let k = 0; k < count; k++) {
+          const ang = b.strikeAngle + (k - (count - 1) / 2) * 0.25;
+          state.projectiles.push({
+            kind: 'boss_wave',
+            friendly: false,
+            owner: b,
+            x: b.x + Math.cos(ang) * 28,
+            y: b.y + Math.sin(ang) * 28,
+            vx: Math.cos(ang) * 400,
+            vy: Math.sin(ang) * 400,
+            angle: ang,
+            radius: 15,
+            damage: 21,
+            life: 2.4,
+            maxLife: 2.4
+          });
+        }
+      }
+    } else if (b.aiState === 'sweep_act') {
+      b.aiTimer -= dt;
+      if (!b.hitDone && dist <= b.radius + player.radius + 44) {
+        b.hitDone = true;
+        damagePlayer(22, b.x, b.y, true, b);
+      }
+      if (b.aiTimer <= 0) {
+        b.parryable = false;
+        b.aiState = 'recover';
+        b.aiTimer = 0.54;
+      }
+    } else if (b.aiState === 'charge_windup') {
+      b.aiTimer -= dt;
+      if (b.aiTimer > 0.22) {
+        b.strikeAngle = toPlayer;
+        b.facing = dx >= 0 ? 1 : -1;
+      }
+      b.parryable = b.aiTimer < 0.25;
+      if (b.aiTimer <= 0) {
+        b.aiState = 'charge_act';
+        b.aiTimer = 0.24;
+        b.parryable = true;
+        b.hitDone = false;
+        b.vx = Math.cos(b.strikeAngle) * 840;
+        b.vy = Math.sin(b.strikeAngle) * 840;
+        sfx.slash(3, 1.3);
+      }
+    } else if (b.aiState === 'charge_act') {
+      b.aiTimer -= dt;
+      if (!b.hitDone && dist <= b.radius + player.radius + 26) {
+        b.hitDone = true;
+        damagePlayer(25, b.x, b.y, true, b);
+      }
+      if (b.aiTimer <= 0) {
+        b.parryable = false;
+        b.aiState = 'recover';
+        b.aiTimer = 0.58;
+      }
+    } else if (b.aiState === 'recover') {
+      b.aiTimer -= dt;
+      if (b.aiTimer <= 0) {
+        b.aiState = 'stalk';
+        b.attackCooldown = b.enraged ? 0.45 : 0.72;
+      }
+    }
+  }
+
+  function performTwinbladeBlink(b) {
+    const oldX = b.x;
+    const oldY = b.y;
+    const sideAng = rand(0, TAU);
+    b.x = clamp(player.x + Math.cos(sideAng) * 105, ARENA.wallPad + 44, ARENA.w - ARENA.wallPad - 44);
+    b.y = clamp(player.y + Math.sin(sideAng) * 105, ARENA.wallPad + 44, ARENA.h - ARENA.wallPad - 44);
+    resolveArenaBoundsAndPillars(b);
+
+    state.blinkTrails.push({ x0: oldX, y0: oldY - 18, x1: b.x, y1: b.y - 18, life: 0.3, maxLife: 0.3 });
+    spawnPixels(oldX, oldY - 14, 7, '#f2eadf', 135);
+    spawnPixels(b.x, b.y - 14, 7, '#ff4f6d', 135);
+    sfx.blink();
+
+    b.aiState = 'flurry_windup';
+    b.windupDuration = b.enraged ? 0.46 : 0.54;
+    b.aiTimer = b.windupDuration;
+    b.strikeAngle = Math.atan2(player.y - b.y, player.x - b.x);
+    b.facing = Math.cos(b.strikeAngle) >= 0 ? 1 : -1;
+    b.hitDone = false;
+  }
+
+  // LEVEL 20 FINAL BOSS — THE SKULL-REAPER
+  function updateReaperBossAI(b, dt) {
     b.hpTrail = lerp(b.hpTrail, Math.max(0, b.hp), Math.min(1, dt * 4.5));
     if (!b.enraged && b.hp <= b.maxHp * 0.55) {
-      b.enraged = true;
-      b.speed = 186;
-      if (b.aiState === 'stagger') {
-        b.aiState = 'stalk';
-        b.staggerTimer = 0;
-        b.attackCooldown = 0.55;
-      }
-      b.staggerImmuneTimer = Math.max(b.staggerImmuneTimer, 1.4);
-      sfx.bloodSweep();
-      addShake(5);
-
-      const pd = Math.hypot(player.x - b.x, player.y - b.y);
-      if (pd < 135 && pd > 1) {
-        const pa = Math.atan2(player.y - b.y, player.x - b.x);
-        player.vx += Math.cos(pa) * 300;
-        player.vy += Math.sin(pa) * 300;
-      }
-      state.shockwaves.push({
-        x: b.x,
-        y: b.y,
-        r: 22,
-        maxR: 210,
-        color: '#e02443',
-        width: 3,
-        life: 0.4,
-        maxLife: 0.4,
-        friendly: true
-      });
-      spawnEnemy('ghoul', pickPerimeterSpawn());
-      spawnEnemy('wraith', pickPerimeterSpawn());
+      triggerBossEnrageBurst(b, 188, ['ghoul', 'wraith']);
     }
 
     const dx = player.x - b.x;
@@ -2563,9 +3769,15 @@
 
     updateAiming();
 
+    const wep = getCurrentWeapon();
     player.animTime += dt;
     player.hpTrail = lerp(player.hpTrail, player.hp, Math.min(1, dt * 5));
-    player.dashStamina = Math.min(player.maxDash, player.dashStamina + dt * 0.58);
+    if (player.overchargeTimer > 0) {
+      player.overchargeTimer = Math.max(0, player.overchargeTimer - dt);
+    }
+    const dashRegenRate = player.overchargeTimer > 0 ? 1.15 : 0.58;
+    player.dashStamina = Math.min(player.maxDash, player.dashStamina + dt * dashRegenRate);
+
     if (player.iframes > 0) player.iframes = Math.max(0, player.iframes - dt);
     if (player.hurtFlash > 0) player.hurtFlash = Math.max(0, player.hurtFlash - dt);
     if (player.postDashWindow > 0) player.postDashWindow = Math.max(0, player.postDashWindow - dt);
@@ -2598,12 +3810,13 @@
       const { mx, my } = getMovementVector();
       const moveMult =
         player.attackState === 'windup' || player.attackState === 'active'
-          ? 0.3
+          ? wep.attackMoveMult
           : player.parryTimer > 0
-          ? 0.45
+          ? 0.5
           : 1.0;
 
-      const baseSpeed = 278 * moveMult;
+      const overchargeMult = player.overchargeTimer > 0 ? 1.12 : 1.0;
+      const baseSpeed = 278 * wep.speedMult * overchargeMult * moveMult;
       player.x += (mx * baseSpeed + player.vx) * dt;
       player.y += (my * baseSpeed + player.vy) * dt;
 
@@ -2615,8 +3828,9 @@
     if (player.attackState === 'windup') {
       player.stateTimer -= dt;
       if (player.stateTimer <= 0) {
+        const idx = clamp(player.comboStage - 1, 0, wep.maxStage - 1);
         player.attackState = 'active';
-        player.stateTimer = player.comboStage === 3 ? 0.15 : 0.12;
+        player.stateTimer = wep.active[idx];
         activatePlayerSlashHitbox();
         evaluateActiveMeleeHits();
       }
@@ -2624,28 +3838,45 @@
       player.stateTimer -= dt;
       evaluateActiveMeleeHits();
       if (player.stateTimer <= 0) {
+        const idx = clamp(player.comboStage - 1, 0, wep.maxStage - 1);
         player.attackState = 'recover';
-        player.stateTimer = player.comboStage === 3 ? 0.17 : 0.08;
+        player.stateTimer = player.isDashAttack ? 0.08 : wep.recover[idx];
         player.comboResetTimer = 0.68;
       }
     } else if (player.attackState === 'recover') {
       player.stateTimer -= dt;
-      if (player.stateTimer <= 0) player.attackState = 'none';
+      if (player.stateTimer <= 0) {
+        player.attackState = 'none';
+        player.isDashAttack = false;
+      }
     } else if (player.attackState === 'blood_sweep') {
       player.stateTimer -= dt;
       if (player.stateTimer <= 0) player.attackState = 'none';
     }
 
+    // Update facing cleanly: faces movement direction unless actively attacking!
+    updatePlayerFacing();
     resolveArenaBoundsAndPillars(player);
 
-    // Spawn wave groups
+    // Update battlefield pickups
+    for (const p of state.pickups) {
+      if (p.grace > 0) p.grace -= dt;
+      p.life -= dt;
+      if (p.grace <= 0 && p.life > 0 && Math.hypot(player.x - p.x, player.y - p.y) <= player.radius + 21) {
+        p.collected = true;
+        collectPickup(p);
+      }
+    }
+    state.pickups = state.pickups.filter((p) => !p.collected && p.life > 0);
+
+    // Spawn level groups
     state.waveClock += dt;
     let unspawnedGroups = 0;
     for (const g of state.pendingGroups) {
       if (!g.spawned) {
         if (state.waveClock >= g.delay || state.enemies.length === 0) {
           g.spawned = true;
-          if (g.boss) spawnEnemy('boss', pickPerimeterSpawn(true));
+          if (g.bossKind) spawnEnemy(`boss_${g.bossKind}`, pickPerimeterSpawn(true));
           for (let k = 0; k < (g.ghoul || 0); k++) spawnEnemy('ghoul', pickPerimeterSpawn());
           for (let k = 0; k < (g.knight || 0); k++) spawnEnemy('knight', pickPerimeterSpawn());
           for (let k = 0; k < (g.acolyte || 0); k++) spawnEnemy('acolyte', pickPerimeterSpawn());
@@ -2659,9 +3890,10 @@
 
     updateEnemies(dt);
 
-    // Update arcing Cinder Alchemist mortars & volatile death bombs
+    // Update arcing mortars & volatile death bombs
     for (const m of state.mortars) {
       m.elapsed += dt;
+      if (m.elapsed < 0) continue;
       const t = clamp(m.elapsed / m.duration, 0, 1);
       if (!m.droppedOnDeath) {
         m.x = lerp(m.startX, m.targetX, t);
@@ -2678,7 +3910,6 @@
         spawnPixels(m.targetX, m.targetY, 12, '#ff9836', 190);
 
         if (Math.hypot(player.x - m.targetX, player.y - m.targetY) <= m.blastRadius + player.radius * 0.4) {
-          // Mortars are area explosions (canParry = false; dodge/dash out of amber zone!)
           damagePlayer(m.playerDamage, m.targetX, m.targetY, false, null);
         }
 
@@ -2686,7 +3917,7 @@
           for (const e of state.enemies) {
             if (!e.dead && Math.hypot(e.x - m.targetX, e.y - m.targetY) <= m.blastRadius + e.radius) {
               const ang = Math.atan2(e.y - m.targetY, e.x - m.targetX);
-              damageEnemy(e, m.enemyDamage, 280, ang, { heavy: true, noBloodGain: true });
+              damageEnemy(e, m.enemyDamage, 190, ang, { heavy: true, noBloodGain: true });
             }
           }
         }
@@ -2703,7 +3934,6 @@
     }
     state.mortars = state.mortars.filter((m) => !m.done);
 
-    // Update smoldering ember puddles
     for (const hz of state.hazardZones) {
       hz.life -= dt;
       hz.tickTimer -= dt;
@@ -2750,10 +3980,11 @@
           if (p.hitIds && p.hitIds.has(e)) continue;
           if (Math.hypot(e.x - p.x, e.y - p.y) <= e.radius + p.radius) {
             const ang = Math.atan2(p.vy, p.vx);
-            damageEnemy(e, p.damage, p.knockback || 240, ang, {
+            damageEnemy(e, p.damage, p.knockback || 150, ang, {
               heavy: true,
               cyan: p.deflected || p.kind === 'crimson_wave',
-              forceStagger: !e.isBoss
+              tintColor: p.kind === 'glaive_lance' ? '#c79bff' : '#7df4ff',
+              forceStagger: !e.isBoss && p.kind !== 'glaive_lance'
             });
             if (p.pierce) p.hitIds.add(e);
             else {
@@ -2773,7 +4004,6 @@
     }
     state.projectiles = state.projectiles.filter((p) => !p.dead);
 
-    // Shockwaves
     for (const sw of state.shockwaves) {
       sw.life -= dt;
       const t = 1 - Math.max(0, sw.life) / sw.maxLife;
@@ -2822,28 +4052,32 @@
     }
     state.floatingTexts = state.floatingTexts.filter((f) => f.life > 0);
 
-    // Wave Clear Check (+500 flat wave bonus)
+    // Level Clear Check
     if (unspawnedGroups === 0 && state.enemies.length === 0 && state.mortars.length === 0 && state.mode === 'playing') {
       if (!state.waveClearedAwarded) {
         state.waveClearedAwarded = true;
-        const isFinalWin = !state.endless && state.waveIndex >= WAVES.length - 1;
+        const isFinalWin = !state.endless && state.waveIndex >= CAMPAIGN_LEVELS.length - 1;
         sfx.waveClear(isFinalWin);
-        state.score += SCORE_VALUES.waveClear;
+        const clearBonus = state.currentWaveIsBoss ? SCORE_VALUES.bossLevelClear : SCORE_VALUES.levelClear;
+        state.score += clearBonus;
         if (state.score > state.bestScore) {
           state.bestScore = state.score;
           safeSetStorage('blood_crescent_best', state.bestScore);
         }
         if (!isFinalWin) {
-          spawnText(player.x, player.y - 22, `+${SCORE_VALUES.waveClear} CLEAR`, '#f4cc7a', 12);
+          spawnText(player.x, player.y - 22, `+${clearBonus} CLEAR`, '#f4cc7a', 12);
         }
       }
       state.waveClearDelay += dt;
-      if (state.waveClearDelay >= 1.2) {
-        if (!state.endless && state.waveIndex >= WAVES.length - 1) {
+      const transitionWait = state.currentWaveIsBoss ? 1.65 : 1.05;
+      if (state.waveClearDelay >= transitionWait) {
+        if (!state.endless && state.waveIndex >= CAMPAIGN_LEVELS.length - 1) {
           endRun(true);
         } else {
+          const wasBoss = state.currentWaveIsBoss;
           state.waveIndex++;
-          const heal = Math.min(20, player.maxHp - player.hp);
+          const healCap = wasBoss ? 30 : 15;
+          const heal = Math.min(healCap, player.maxHp - player.hp);
           if (heal > 0) {
             player.hp += heal;
             spawnText(player.x, player.y - 18, `+${Math.round(heal)} HP`, '#7df4a8', 12);
@@ -2856,12 +4090,12 @@
     // Integer-snapped smooth camera
     const lookX =
       input.mode === 'mouse'
-        ? clamp((input.worldMouseX - player.x) * 0.15, -100, 100)
-        : Math.cos(player.aimAngle) * 44;
+        ? clamp((input.worldMouseX - player.x) * 0.14, -95, 95)
+        : Math.cos(player.aimAngle) * 40;
     const lookY =
       input.mode === 'mouse'
-        ? clamp((input.worldMouseY - player.y) * 0.15, -70, 70)
-        : Math.sin(player.aimAngle) * 32;
+        ? clamp((input.worldMouseY - player.y) * 0.14, -65, 65)
+        : Math.sin(player.aimAngle) * 28;
 
     const halfVisW = (canvas.width * 0.5) / state.viewScale;
     const halfVisH = (canvas.height * 0.5) / state.viewScale;
@@ -2908,16 +4142,18 @@
 
     if (victory) {
       ui.endHeading.textContent = 'VICTORY';
-      ui.endDetail.textContent = 'THE SKULL-REAPER HAS FALLEN';
+      ui.endDetail.textContent = 'ALL 20 SANCTUM LEVELS CONQUERED';
       ui.btnEndless.classList.remove('hidden');
     } else {
       ui.endHeading.textContent = 'FALLEN';
-      ui.endDetail.textContent = `WAVE ${state.waveIndex + 1} · ${state.currentWaveTitle}`;
+      ui.endDetail.textContent = `LEVEL ${state.waveIndex + 1} · ${state.currentWaveTitle}`;
       ui.btnEndless.classList.add('hidden');
     }
 
     ui.statScore.textContent = state.score.toLocaleString();
-    ui.statWave.textContent = state.endless ? `${state.waveIndex + 1}` : `${Math.min(state.waveIndex + 1, 5)}/5`;
+    ui.statWave.textContent = state.endless
+      ? `${state.waveIndex + 1}`
+      : `${Math.min(state.waveIndex + 1, CAMPAIGN_LEVELS.length)}/${CAMPAIGN_LEVELS.length}`;
     ui.statKills.textContent = String(state.kills);
     ui.statParries.textContent = String(state.parriesLanded);
     ui.statCombo.textContent = `x${state.maxCombo}`;
@@ -2944,8 +4180,6 @@
       ui.btnSubmitScore.textContent = 'SAVE';
       ui.playerNameInput.disabled = false;
 
-      // Auto-focus name input box on Fallen / Victory screen!
-      // Brief 90ms settle prevents combat keys pressed on the death frame from typing into the input.
       if (autoFocusTimer) clearTimeout(autoFocusTimer);
       autoFocusTimer = setTimeout(() => {
         if ((state.mode === 'gameover' || state.mode === 'victory') && !ui.playerNameInput.disabled) {
@@ -2983,18 +4217,27 @@
     if (ui.empoweredTag) {
       ui.empoweredTag.classList.toggle('hidden', !player.empowered);
     }
+    if (ui.overchargeTag) {
+      const showOver = player.overchargeTimer > 0;
+      ui.overchargeTag.classList.toggle('hidden', !showOver);
+      if (showOver) {
+        ui.overchargeTag.textContent = `ECLIPSE ${Math.ceil(player.overchargeTimer)}S`;
+      }
+    }
+
+    renderHudWeaponBadge(false);
 
     if (ui.waveLabel) {
       ui.waveLabel.textContent = state.endless
-        ? `WAVE ${state.waveIndex + 1}`
-        : `WAVE ${Math.min(state.waveIndex + 1, 5)}/5`;
+        ? `LVL ${state.waveIndex + 1}`
+        : `LVL ${Math.min(state.waveIndex + 1, CAMPAIGN_LEVELS.length)}/${CAMPAIGN_LEVELS.length}`;
     }
 
     if (ui.waveDotsWrap) {
-      ui.waveDotsWrap.classList.toggle('hidden', state.endless);
+      const stepInAct = state.waveIndex % 5;
       for (let i = 0; i < ui.waveDots.length; i++) {
-        ui.waveDots[i].classList.toggle('cleared', i < state.waveIndex);
-        ui.waveDots[i].classList.toggle('current', i === state.waveIndex);
+        ui.waveDots[i].classList.toggle('cleared', i < stepInAct);
+        ui.waveDots[i].classList.toggle('current', i === stepInAct);
       }
     }
 
@@ -3013,7 +4256,7 @@
     }
 
     if (input.mode === 'touch') {
-      ui.touchSlash.classList.toggle('empowered', player.empowered);
+      ui.touchSlash.classList.toggle('empowered', player.empowered || player.overchargeTimer > 0);
       ui.touchParry.classList.toggle('alert', state.parryAlertActive);
       ui.touchDash.classList.toggle('depleted', Math.floor(player.dashStamina) < 1);
       ui.touchSweep.classList.toggle('ready', sweepReady);
@@ -3053,7 +4296,7 @@
         const rankClass = rank <= 3 ? `lb-rank-${rank}` : '';
         const highlight = row.id && row.id === state.lastSubmittedId ? 'lb-highlight' : '';
         const waveNum = Number(row.wave);
-        const waveTag = row.victory && waveNum === 5 ? 'CLEARED' : `W${waveNum}`;
+        const waveTag = row.victory ? 'CLEARED' : `L${waveNum}`;
         return `<div class="lb-row ${highlight}" role="listitem">
           <div class="lb-left">
             <span class="lb-rank ${rankClass}">${rank}</span>
@@ -3143,9 +4386,8 @@
   }
 
   // --------------------------------------------------------------------------
-  // 15. PIXEL-PERFECT RENDERER & STRENGTH-CODED TELEGRAPHS
+  // 15. PIXEL-PERFECT RENDERER, FLOOR PICKUPS & TELEGRAPHS
   // --------------------------------------------------------------------------
-  // Draw character/boss anchored strictly by feet pixel on integer coordinates!
   function drawAnchoredSprite(spr, footX, footY, scale = 2, flipX = 1, alpha = 1) {
     if (!spr) return;
     const ix = Math.round(footX);
@@ -3204,7 +4446,7 @@
     // 1. Pixel stone floor
     ctx.drawImage(floorCanvas, 0, 0);
 
-    // 2. Smoldering Cinder Alchemist ember zones
+    // 2. Smoldering ember zones
     for (const hz of state.hazardZones) {
       const a = clamp(hz.life / hz.maxLife, 0, 1);
       ctx.save();
@@ -3220,7 +4462,7 @@
       ctx.restore();
     }
 
-    // 3. Clear, Strength-Coded Ground Attack Telegraphs (Below all sprites!)
+    // 3. Strength-Coded Ground Attack Telegraphs
     drawAllTelegraphs();
 
     // 4. Crisp Shockwave Rings
@@ -3236,7 +4478,7 @@
       ctx.restore();
     }
 
-    // 5. Wraith Shadow-Blink Trails & Player Dash After-Images
+    // 5. Shadow-Blink Trails & Dash After-Images
     for (const bt of state.blinkTrails) {
       const a = clamp(bt.life / bt.maxLife, 0, 1);
       ctx.save();
@@ -3255,7 +4497,12 @@
       drawAnchoredSprite(ai.spr, ai.x, ai.y + 8, 2, ai.facing, alpha);
     }
 
-    // 6. Depth-Sorted Pillars, Player, and Enemies
+    // 6. Rare Battlefield Pickups (Weapons & Boons)
+    for (const p of state.pickups) {
+      drawPickup(p);
+    }
+
+    // 7. Depth-Sorted Pillars, Player, and Enemies
     const renderList = [];
     for (const pil of ARENA.pillars) {
       renderList.push({ sortY: pil.y + 8, kind: 'pillar', obj: pil });
@@ -3272,35 +4519,39 @@
       else drawEnemy(item.obj);
     }
 
-    // 7. Crisp Pixel Slash Crescents (Zero blurry additive bloom!)
+    // 8. Crisp Pixel Weapon Slash Crescents
     if (atlas.loaded) {
       for (const a of state.slashArcs) {
         const prog = 1 - clamp(a.life / a.maxLife, 0, 1);
-        let spr;
+        let groupName = 'vfx_slash_light';
+        let frameIdx = Math.min(2, Math.floor(prog * 3));
         if (a.isThrust) {
-          spr = atlas.frames.vfx_thrust[Math.min(1, Math.floor(prog * 2))];
+          groupName = 'vfx_thrust';
+          frameIdx = Math.min(1, Math.floor(prog * 2));
         } else if (a.heavy) {
-          spr = atlas.frames.vfx_slash_heavy[Math.min(2, Math.floor(prog * 3))];
-        } else {
-          spr = atlas.frames.vfx_slash_light[Math.min(2, Math.floor(prog * 3))];
+          groupName = 'vfx_slash_heavy';
         }
+        const spr = a.tint && atlas.tinted[groupName]?.[a.tint]
+          ? atlas.tinted[groupName][a.tint][frameIdx]
+          : atlas.frames[groupName][frameIdx];
         const px = a.x + Math.cos(a.angle) * a.radius * 0.58;
         const py = a.y - 10 + Math.sin(a.angle) * a.radius * 0.58;
-        drawRotatedPixelSprite(spr, px, py, a.heavy ? 3 : 2, a.angle, a.flipY || 1, 1);
+        drawRotatedPixelSprite(spr, px, py, a.scale || (a.heavy ? 3 : 2), a.angle, a.flipY || 1, 1);
       }
     }
 
-    // 8. Projectiles & Arcing Alchemist Flasks
+    // 9. Projectiles & Arcing Flasks
     if (atlas.loaded) {
       for (const p of state.projectiles) drawProjectile(p);
       for (const m of state.mortars) {
+        if (m.elapsed < 0) continue;
         drawPixelShadow(m.x, m.y + 4, 8, 4);
         const spr = atlas.frames.vfx_flask[Math.floor(state.time * 10) % 2];
         drawRotatedPixelSprite(spr, m.x, m.y - m.z, 2, 0, 1, 1);
       }
     }
 
-    // 9. Crisp Integer Pixel Sparks
+    // 10. Crisp Integer Pixel Sparks
     for (const pt of state.particles) {
       ctx.fillStyle = pt.color;
       ctx.globalAlpha = clamp(pt.life / pt.maxLife, 0, 1);
@@ -3308,7 +4559,7 @@
     }
     ctx.globalAlpha = 1;
 
-    // 10. Pixel Floating Numbers
+    // 11. Pixel Floating Numbers
     ctx.textAlign = 'center';
     for (const ft of state.floatingTexts) {
       const a = clamp(ft.life / ft.maxLife, 0, 1);
@@ -3323,14 +4574,13 @@
     }
     ctx.globalAlpha = 1;
 
-    // 11. Pixel Target Lock Corners
+    // 12. Pixel Target Lock Corners
     if (state.lockedTarget && state.mode === 'playing') {
       const t = state.lockedTarget;
       const r = t.radius + 10;
       const tx = Math.round(t.x);
       const ty = Math.round(t.y - 12 - (t.z || 0));
       ctx.fillStyle = t.parryable ? '#7df4ff' : '#ff4f6d';
-      // 4 crisp pixel corner brackets
       ctx.fillRect(tx - r, ty - r, 6, 2);
       ctx.fillRect(tx - r, ty - r, 2, 6);
       ctx.fillRect(tx + r - 6, ty - r, 6, 2);
@@ -3343,16 +4593,51 @@
 
     ctx.restore();
 
-    // 12. Pixel Crosshair Reticle (Mouse Mode)
+    // 13. Pixel Crosshair Reticle (Mouse Mode)
     if (state.mode === 'playing' && input.mode === 'mouse') {
       drawPixelReticle(Math.round(input.mouseX), Math.round(input.mouseY));
     }
   }
 
+  function drawPickup(p) {
+    if (!atlas.loaded || !atlas.frames.pickups) return;
+    if (p.life < 3.5 && Math.floor(state.time * 12) % 2 === 0) return;
+
+    const ix = Math.round(p.x);
+    const iy = Math.round(p.y);
+    const bob = Math.round(Math.sin(state.time * 4.5 + p.bobSeed) * 3);
+    const spr = atlas.frames.pickups[p.def.iconIndex];
+
+    drawPixelShadow(ix, iy + 8, 12, 5);
+
+    // Crisp pixel pedestal ring
+    ctx.strokeStyle = p.def.color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(ix, iy + 6, 16, 7, 0, 0, TAU);
+    ctx.stroke();
+
+    // 2x pixel weapon/boon icon
+    if (spr) {
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(spr, ix - 32, iy - 38 + bob, 64, 64);
+      ctx.restore();
+    }
+
+    // Crisp pixel label above pickup
+    ctx.font = '10px "BloodPixel", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#06030a';
+    ctx.fillText(p.def.label, ix + 2, iy - 34 + bob + 2);
+    ctx.fillStyle = p.def.color;
+    ctx.fillText(p.def.label, ix, iy - 34 + bob);
+  }
+
   function drawAllTelegraphs() {
     // 1. Arcing Mortar / Dropped Volatile Bomb Target Circles (AMBER = Unparryable AOE!)
     for (const m of state.mortars) {
-      const t = clamp(m.elapsed / m.duration, 0, 1);
+      const t = clamp(Math.max(0, m.elapsed) / m.duration, 0, 1);
       const tx = Math.round(m.targetX);
       const ty = Math.round(m.targetY);
       const r = Math.round(m.blastRadius);
@@ -3367,21 +4652,19 @@
       ctx.fill();
       ctx.stroke();
 
-      // Inner timing fill ring expanding to meet outer border at detonation!
       ctx.strokeStyle = '#ffe28a';
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.arc(0, 0, Math.max(4, Math.round(r * t)), 0, TAU);
       ctx.stroke();
 
-      // Pixel center X mark
       ctx.fillStyle = '#ff9836';
       ctx.fillRect(-5, -1, 10, 2);
       ctx.fillRect(-1, -5, 2, 10);
       ctx.restore();
     }
 
-    // 2. Enemy Attack Telegraphs (Light = Rose 1px, Medium = Violet/Crimson 2px, Heavy/Boss = Double-Border + Progress Fill!)
+    // 2. Enemy & Boss Attack Telegraphs
     for (const e of state.enemies) {
       if (e.spawnTimer > 0) {
         const st = 1 - e.spawnTimer / (e.maxSpawnTimer || 0.5);
@@ -3399,7 +4682,6 @@
       const isParryNow = Boolean(e.parryable);
 
       if (e.type === 'ghoul' && e.aiState === 'windup') {
-        // LIGHT ATTACK: thin crisp arc
         ctx.save();
         ctx.translate(Math.round(e.x), Math.round(e.y));
         ctx.rotate(e.strikeAngle);
@@ -3410,7 +4692,6 @@
         ctx.stroke();
         ctx.restore();
       } else if (e.type === 'acolyte' && e.aiState === 'windup') {
-        // RANGED VOLLEY: dotted aim ray(s) matching volleyCount (1, 2, or 3!)
         const count = e.volleyCount || 1;
         ctx.save();
         ctx.strokeStyle = 'rgba(255, 88, 114, 0.45)';
@@ -3425,30 +4706,29 @@
           ctx.stroke();
         }
         ctx.restore();
-      } else if (e.type === 'wraith' && e.aiState === 'windup') {
-        // MEDIUM AGILE AMBUSH: Twin scissor-blade cone telegraph
+      } else if ((e.type === 'wraith' && e.aiState === 'windup') || (e.bossKind === 'twinblade' && e.aiState === 'flurry_windup')) {
+        const coneLen = e.isBoss ? 124 : 96;
+        const coneW = e.isBoss ? 34 : 24;
         ctx.save();
         ctx.translate(Math.round(e.x), Math.round(e.y));
         ctx.rotate(e.strikeAngle);
         const col = isParryNow ? '#7df4ff' : '#e6d8de';
-        ctx.fillStyle = isParryNow ? 'rgba(125, 244, 255, 0.14)' : 'rgba(224, 36, 67, 0.15)';
+        ctx.fillStyle = isParryNow ? 'rgba(125, 244, 255, 0.16)' : 'rgba(224, 36, 67, 0.16)';
         ctx.strokeStyle = col;
-        ctx.lineWidth = 2;
+        ctx.lineWidth = e.isBoss ? 3 : 2;
         ctx.beginPath();
         ctx.moveTo(0, 0);
-        ctx.lineTo(96, -24);
-        ctx.lineTo(96, 24);
+        ctx.lineTo(coneLen, -coneW);
+        ctx.lineTo(coneLen, coneW);
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
-        // Progress line
         ctx.fillStyle = isParryNow ? '#7df4ff' : '#ff4f6d';
-        ctx.fillRect(0, -2, Math.round(96 * prog), 4);
+        ctx.fillRect(0, -2, Math.round(coneLen * prog), 4);
         ctx.restore();
-      } else if (e.type === 'knight' && e.aiState === 'windup') {
-        // HEAVY CHARGE: Double-bordered rectangular corridor box filling 0% -> 100%!
-        const len = 195;
-        const halfW = 18;
+      } else if ((e.type === 'knight' && e.aiState === 'windup') || (e.isBoss && e.aiState === 'charge_windup')) {
+        const len = e.isBoss ? 245 : 195;
+        const halfW = e.isBoss ? 24 : 18;
         ctx.save();
         ctx.translate(Math.round(e.x), Math.round(e.y));
         ctx.rotate(e.strikeAngle);
@@ -3456,14 +4736,13 @@
         ctx.fillRect(0, -halfW, Math.round(len * prog), halfW * 2);
 
         ctx.strokeStyle = isParryNow ? '#7df4ff' : '#e02443';
-        ctx.lineWidth = 2;
+        ctx.lineWidth = e.isBoss ? 3 : 2;
         ctx.strokeRect(0, -halfW, len, halfW * 2);
         ctx.strokeStyle = isParryNow ? '#ffffff' : 'rgba(244, 204, 122, 0.55)';
         ctx.lineWidth = 1;
         ctx.strokeRect(3, -halfW + 3, len - 6, halfW * 2 - 6);
         ctx.restore();
       } else if (e.isBoss && (e.aiState === 'leap_crouch' || e.aiState === 'leap_air')) {
-        // BOSS HEAVY LEAP: Double-bordered landing zone + converging timing circle
         const airT = e.aiState === 'leap_air' ? clamp(1 - e.aiTimer / (e.leapDuration || 0.68), 0, 1) : 0.15;
         const r = 86;
         ctx.save();
@@ -3483,7 +4762,6 @@
         ctx.stroke();
         ctx.restore();
       } else if (e.isBoss && e.aiState === 'sweep_windup') {
-        // BOSS HEAVY SWEEP: Double-bordered radial fan filling outward
         const maxR = 118;
         ctx.save();
         ctx.translate(Math.round(e.x), Math.round(e.y));
@@ -3504,7 +4782,6 @@
         ctx.stroke();
         ctx.restore();
       } else if (e.isBoss && e.aiState === 'smash_windup') {
-        // BOSS HEAVY SMASH: Impact zone + forward wave lane
         const hx = Math.round(e.x + Math.cos(e.strikeAngle) * 44);
         const hy = Math.round(e.y + Math.sin(e.strikeAngle) * 44);
         const r = 66;
@@ -3527,6 +4804,34 @@
         ctx.lineTo(Math.round(hx + Math.cos(e.strikeAngle) * 190), Math.round(hy + Math.sin(e.strikeAngle) * 190));
         ctx.stroke();
         ctx.restore();
+      } else if (e.isBoss && (e.aiState === 'slam_windup' || e.aiState === 'nova_windup')) {
+        const r = e.aiState === 'slam_windup' ? 92 : 76;
+        ctx.save();
+        ctx.translate(Math.round(e.x), Math.round(e.y));
+        ctx.fillStyle = isParryNow ? 'rgba(125, 244, 255, 0.18)' : 'rgba(224, 36, 67, 0.14)';
+        ctx.strokeStyle = isParryNow ? '#7df4ff' : '#f4cc7a';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, TAU);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(0, 0, Math.round(r * prog), 0, TAU);
+        ctx.fill();
+        ctx.restore();
+      } else if (e.isBoss && e.aiState === 'beam_windup') {
+        const count = e.beamCount || 3;
+        ctx.save();
+        ctx.strokeStyle = isParryNow ? '#7df4ff' : '#ff4f6d';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 6]);
+        for (let k = 0; k < count; k++) {
+          const ang = e.strikeAngle + (k - (count - 1) / 2) * 0.24;
+          ctx.beginPath();
+          ctx.moveTo(Math.round(e.x), Math.round(e.y));
+          ctx.lineTo(Math.round(e.x + Math.cos(ang) * 260), Math.round(e.y + Math.sin(ang) * 260));
+          ctx.stroke();
+        }
+        ctx.restore();
       }
     }
   }
@@ -3538,7 +4843,6 @@
 
     drawPixelShadow(ix + 3, iy + 8, r, Math.round(r * 0.65));
 
-    // Octagonal pixel stone column
     ctx.fillStyle = '#1b1524';
     ctx.fillRect(ix - r, iy - r + 6, r * 2, r * 2 - 12);
     ctx.fillRect(ix - r + 6, iy - r, r * 2 - 12, r * 2);
@@ -3550,7 +4854,6 @@
     ctx.lineWidth = 2;
     ctx.strokeRect(ix - r + 4, iy - r + 4, r * 2 - 8, r * 2 - 8);
 
-    // Pixel brazier ember flame in center
     const flick = Math.floor(state.time * 8 + pil.x) % 2;
     ctx.fillStyle = '#b81d38';
     ctx.fillRect(ix - 6, iy - 6, 12, 10);
@@ -3567,23 +4870,36 @@
     const iy = Math.round(player.y);
     drawPixelShadow(ix, iy + 8, 14, 6);
 
-    // Crisp pixel status ring around feet
+    const wep = getCurrentWeapon();
     ctx.strokeStyle =
       player.parryTimer > 0
         ? '#ffffff'
+        : player.overchargeTimer > 0
+        ? '#f4cc7a'
         : (state.parryAlertActive && input.mode !== 'mouse') || player.empowered
         ? '#7df4ff'
+        : wep.id !== 'katana'
+        ? wep.color
         : 'rgba(224, 36, 67, 0.55)';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.ellipse(ix, iy + 7, 16, 7, 0, 0, TAU);
     ctx.stroke();
 
-    // Small pixel directional pointer
-    const ax = Math.round(ix + Math.cos(player.aimAngle) * 24);
-    const ay = Math.round(iy + 2 + Math.sin(player.aimAngle) * 24);
-    ctx.fillStyle = player.empowered ? '#7df4ff' : '#ff4f6d';
-    ctx.fillRect(ax - 2, ay - 2, 4, 4);
+    // Only draw close-in aim square when actively attacking, parrying, or twin-stick/drag aiming
+    // so there is never an orbiting dot pointing behind the character while walking!
+    if (
+      player.attackState !== 'none' ||
+      player.parryTimer > 0 ||
+      input.arrowAimActive ||
+      input.slashDragAngle !== null
+    ) {
+      const pointerAng = player.attackState !== 'none' ? player.attackAngle : player.aimAngle;
+      const ax = Math.round(ix + Math.cos(pointerAng) * 24);
+      const ay = Math.round(iy + 2 + Math.sin(pointerAng) * 24);
+      ctx.fillStyle = player.empowered ? '#7df4ff' : wep.color;
+      ctx.fillRect(ax - 2, ay - 2, 4, 4);
+    }
 
     let group = 'player_idle';
     let idx = Math.floor(player.animTime * 5) % 4;
@@ -3592,14 +4908,15 @@
     if (player.parryTimer > 0) {
       group = 'player_parry';
       idx = Math.floor(player.animTime * 14) % 2;
-    } else if (player.dashTimer > 0 || (player.comboStage === 4 && player.attackState === 'active')) {
+    } else if (player.dashTimer > 0 || (player.isDashAttack && player.attackState === 'active')) {
       group = 'player_dash';
       idx = Math.floor(player.animTime * 16) % 3;
     } else if (player.attackState === 'blood_sweep') {
       group = 'player_slash2';
       idx = 1 + (Math.floor(player.animTime * 20) % 3);
     } else if (player.attackState !== 'none') {
-      group = player.comboStage === 2 ? 'player_slash2' : player.comboStage === 3 ? 'player_slash3' : 'player_slash1';
+      const isFinisher = player.comboStage === wep.maxStage;
+      group = isFinisher ? 'player_slash3' : player.comboStage % 2 === 0 ? 'player_slash2' : 'player_slash1';
       if (player.attackState === 'windup') idx = 0;
       else if (player.attackState === 'active') idx = 1 + (Math.floor(player.animTime * 18) % 2);
       else idx = 3;
@@ -3608,13 +4925,7 @@
       idx = Math.floor(player.animTime * 12) % 6;
     }
 
-    const spr =
-      player.hurtFlash > 0
-        ? atlas.tinted[group].white[idx]
-        : player.parryTimer > 0
-        ? atlas.frames[group][idx]
-        : atlas.frames[group][idx];
-
+    const spr = player.hurtFlash > 0 ? atlas.tinted[group].white[idx] : atlas.frames[group][idx];
     const alpha = player.iframes > 0 && player.dashTimer <= 0 && Math.floor(state.time * 22) % 2 === 0 ? 0.6 : 1;
     drawAnchoredSprite(spr, ix, iy + 8, 2, player.facing, alpha);
   }
@@ -3626,25 +4937,35 @@
     const iy = Math.round(e.y);
     drawPixelShadow(ix, iy + (e.isBoss ? 14 : 8), e.isBoss ? 26 : 13, e.isBoss ? 10 : 5);
 
-    const footY = iy + (e.isBoss ? 14 : 8) - Math.round(e.z || 0);
+    const floatBob = e.bossKind === 'archon' ? Math.round(Math.sin(e.animTime * 4) * 3) : 0;
+    const footY = iy + (e.isBoss ? 14 : 8) - Math.round(e.z || 0) + floatBob;
     let group, idx;
 
     if (e.isBoss) {
-      if (e.aiState === 'stagger') {
-        group = 'boss_stagger';
-        idx = 0;
-      } else if (e.aiState === 'leap_crouch' || e.aiState === 'leap_air') {
-        group = 'boss_leap';
-        idx = e.aiState === 'leap_air' ? 1 : 0;
-      } else if (e.aiState === 'sweep_windup' || e.aiState === 'sweep_act') {
-        group = 'boss_sweep';
-        idx = e.aiState === 'sweep_windup' ? 0 : 1;
-      } else if (e.aiState === 'smash_windup' || e.aiState === 'smash_act') {
-        group = 'boss_smash';
-        idx = e.aiState === 'smash_windup' ? 0 : 1;
+      if (e.bossKind === 'warden' || e.bossKind === 'archon' || e.bossKind === 'twinblade') {
+        group = `boss_${e.bossKind}`;
+        const inWindup = e.aiState.endsWith('_windup') || e.aiState === 'stagger';
+        const inAct = e.aiState.endsWith('_act');
+        if (inWindup) idx = 2;
+        else if (inAct) idx = 3;
+        else idx = Math.floor(e.animTime * 5) % 2;
       } else {
-        group = 'boss_idle';
-        idx = Math.floor(e.animTime * 6) % 4;
+        if (e.aiState === 'stagger') {
+          group = 'boss_stagger';
+          idx = 0;
+        } else if (e.aiState === 'leap_crouch' || e.aiState === 'leap_air') {
+          group = 'boss_leap';
+          idx = e.aiState === 'leap_air' ? 1 : 0;
+        } else if (e.aiState === 'sweep_windup' || e.aiState === 'sweep_act') {
+          group = 'boss_sweep';
+          idx = e.aiState === 'sweep_windup' ? 0 : 1;
+        } else if (e.aiState === 'smash_windup' || e.aiState === 'smash_act') {
+          group = 'boss_smash';
+          idx = e.aiState === 'smash_windup' ? 0 : 1;
+        } else {
+          group = 'boss_idle';
+          idx = Math.floor(e.animTime * 6) % 4;
+        }
       }
     } else {
       group = `enemy_${e.type}`;
@@ -3659,7 +4980,7 @@
 
     const headTopY = footY - (e.isBoss ? 104 : 48);
 
-    // Sanguine Acolyte visible orb-assembly indicator (shows exact 1, 2, or 3 orbs charging!)
+    // Sanguine Acolyte visible orb-assembly indicator
     if (e.type === 'acolyte' && e.aiState === 'windup') {
       const count = e.volleyCount || 1;
       for (let k = 0; k < count; k++) {
@@ -3674,15 +4995,9 @@
       }
     }
 
-    // Overhead Strength-Coded Threat Pip (! for Light/Med, !! for Heavy/Boss, Cyan + when Parryable!)
-    const inWindup =
-      e.aiState === 'windup' ||
-      e.aiState === 'sweep_windup' ||
-      e.aiState === 'smash_windup' ||
-      e.aiState === 'leap_crouch';
+    const inWindup = e.aiState.endsWith('windup') || e.aiState === 'leap_crouch';
 
     if (e.parryable) {
-      // Crisp 4-point pixel cyan parry star
       const gx = ix + e.facing * (e.isBoss ? 22 : 12);
       const gy = footY - (e.isBoss ? 58 : 28);
       const arm = 7 + (Math.floor(state.time * 24) % 2) * 3;
@@ -3702,7 +5017,6 @@
       ctx.fillText(label, ix, headTopY - 4);
     }
 
-    // Stagger pixel stars
     if (e.aiState === 'stagger') {
       ctx.fillStyle = '#7df4ff';
       for (let s = 0; s < 3; s++) {
@@ -3711,7 +5025,6 @@
       }
     }
 
-    // Crisp pixel enemy health bar (when damaged)
     if (!e.isBoss && e.hp < e.maxHp) {
       const bw = e.type === 'knight' ? 32 : 24;
       const bx = ix - (bw >> 1);
@@ -3728,7 +5041,10 @@
     const phase = Math.floor(state.time * 12) % 2;
 
     if (p.kind === 'crimson_wave') {
-      drawRotatedPixelSprite(atlas.frames.vfx_wave_cyan[phase], p.x, p.y, 3, ang, 1, 1);
+      drawRotatedPixelSprite(atlas.frames.vfx_wave_cyan[phase], p.x, p.y, p.scale || 3, ang, 1, 1);
+    } else if (p.kind === 'glaive_lance') {
+      const spr = atlas.tinted.vfx_thrust.violet[phase] || atlas.frames.vfx_thrust[phase];
+      drawRotatedPixelSprite(spr, p.x, p.y, p.scale || 2, ang, 1, 1);
     } else if (p.kind === 'boss_wave') {
       drawRotatedPixelSprite(atlas.frames.vfx_boss_wave[phase], p.x, p.y, 2, ang, 1, 1);
     } else {
@@ -3740,7 +5056,7 @@
   function drawPixelReticle(mx, my) {
     const col = state.parryAlertActive
       ? '#7df4ff'
-      : player.empowered
+      : player.empowered || player.overchargeTimer > 0
       ? '#f4cc7a'
       : state.lockedTarget
       ? '#ff4f6d'
@@ -4121,24 +5437,31 @@
     }
   });
 
-  // Expose debug helper
+  // Expose debug helper (#boss1 -> L5 Warden, #boss2 -> L10 Archon, #boss3 -> L15 Twin-Blade, #boss/#boss4 -> L20 Reaper)
   window.__BLOOD_CRESCENT__ = {
     state,
     player,
     input,
     atlas,
+    WEAPONS,
+    CAMPAIGN_LEVELS,
     setInputMode,
+    equipWeapon,
+    spawnPickup,
     spawnEnemy,
+    stepSimulation: updateSimulation,
     endRun,
-    jumpToBossWave() {
+    jumpToBossWave(bossNum = 4) {
       if (!atlas.loaded) return;
+      const levelIdx = bossNum === 1 ? 4 : bossNum === 2 ? 9 : bossNum === 3 ? 14 : 19;
       startNewRun(false, true);
       state.enemies = [];
       state.projectiles = [];
       state.mortars = [];
-      state.waveIndex = 4;
+      state.waveIndex = levelIdx;
       player.blood = 75;
-      beginWave(4);
+      beginWave(levelIdx);
+      updateHud();
     }
   };
 
@@ -4147,13 +5470,21 @@
   syncControlOverlays();
 
   atlas
-    .load('assets/sprites.png?v=2')
+    .load('assets/sprites.png?v=3')
     .then(() => {
+      renderHudWeaponBadge(true);
       ui.btnStart.disabled = false;
       ui.btnStart.textContent = 'PLAY';
-      if (window.location.hash.includes('boss')) {
-        window.__BLOOD_CRESCENT__.jumpToBossWave();
-      } else if (window.location.hash.includes('leaderboard')) {
+      const h = window.location.hash;
+      if (h.includes('boss1')) {
+        window.__BLOOD_CRESCENT__.jumpToBossWave(1);
+      } else if (h.includes('boss2')) {
+        window.__BLOOD_CRESCENT__.jumpToBossWave(2);
+      } else if (h.includes('boss3')) {
+        window.__BLOOD_CRESCENT__.jumpToBossWave(3);
+      } else if (h.includes('boss')) {
+        window.__BLOOD_CRESCENT__.jumpToBossWave(4);
+      } else if (h.includes('leaderboard')) {
         openLeaderboardModal(ui.titleScreen);
       }
     })
